@@ -28,6 +28,7 @@ import { createServer } from "http";
 import { Database } from "bun:sqlite"; // FIX BUG 3: shared DB handle
 try { readFileSync(".env","utf8").split("\n").forEach(function(line) { var m = line.match(/^([^#=]+)=(.*)$/); if (m) process.env[m[1].trim()] = m[2].trim(); }); } catch(e) {}
 import { Demos } from "@kynesyslabs/demosdk/websdk";
+import { paidDahrAvailable, paidDahrEtag, balanceUsesOs, readWalletBalance } from "./wallet-policy.mjs";
 
 import { initConsensus, pollAndProcessConsensus, getConsensusState } from "./consensus.mjs";
 import { PUBLIC_SIGNAL_TYPES, NON_PUBLIC_SIGNAL_TYPES, toPublicSignals } from "./signal-projection.mjs";
@@ -124,6 +125,7 @@ const FALLBACK_RPCS = Object.freeze([RPC_URL, ...FLEET_RPC_FALLBACKS]);
 const INTERVAL_MS = parseInt(process.env.PUBLISH_INTERVAL_MS || "1200000");
 const AGENT_VERSION = "7.2";  // single source of truth for the Oracle build/release version (NOT api_version, NOT node version). It read "6.9" through 7.0, 7.1 and 7.1.1.
 const MONITOR_INTERVAL_MS = parseInt(process.env.MONITOR_INTERVAL_MS || "20000"); // configured observation interval (default 20 s), independent of the publish interval; a reading's age is its own observed_at, not this number
+const PAID_DAHR_ENABLED = false; // Paid DAHR is off in this build; configuration cannot enable it.
 const STALE_MULTIPLIER = 3; // public-RPC freshness multiplier
 const STALE_BOUND = STALE_MULTIPLIER * MONITOR_INTERVAL_MS; // derived from cycle cadence; passed explicitly to buildPublicMetrics
 const PROMETHEUS_URL = process.env.PROMETHEUS_URL || "http://127.0.0.1:9091";
@@ -2251,6 +2253,7 @@ const DAHR_AVAILABLE_WINDOW_MS = dahrWindowMs(MONITOR_INTERVAL_MS); // 15 monito
 const dahrErrorLog = createDahrErrorLog(DAHR_AVAILABLE_WINDOW_MS);
 
 async function dahrAttest(demos, url, method) {
+  if (!PAID_DAHR_ENABLED) return null;
   // Check if DAHR is available on this SDK version
   if (dahrAvailable === false) return null;
 
@@ -3514,9 +3517,10 @@ function buildPublicMetrics(snapshot, now, staleBound) {
     if (reqPath === "/health") {
       // attestation.available is evaluated per request (it expires without a new cycle), so it is part of the ETag:
       // a 304 can never keep an expired true.
-      var healthAttAvailable = attestationAvailable(latestAttestationState.lastOkAt, Date.now(), DAHR_AVAILABLE_WINDOW_MS);
+      var healthAttAvailable = paidDahrAvailable(PAID_DAHR_ENABLED, attestationAvailable(latestAttestationState.lastOkAt, Date.now(), DAHR_AVAILABLE_WINDOW_MS));
       var healthV = observationValidators("health");   // once, before the body: the same validators answer the 304 and go with the 200
       healthV.etag = etagWithAttestation(healthV.etag, healthAttAvailable);
+      healthV.etag = paidDahrEtag(healthV.etag, PAID_DAHR_ENABLED);
       if (notModified(req, res, healthV, {})) return;
       var staleness = getStaleness(); // FIX BUG 7
       var canonical = computeCanonicalState();
@@ -4134,29 +4138,44 @@ let sharedDb = null;
 
 async function checkBalance(demos) {
   try {
-    var info = await withTimeout(demos.getAddressInfo(AGENT_WALLET), 10000, "getAddressInfo");
-    if (!info || info.response === "Method not implemented: getAddressInfo") {
-      log("  Balance check: getAddressInfo not implemented on this node version — skipping");
+    var balanceRpc = demos.rpc_url;
+    // getNetworkInfo() caches in SDK 4.0.14. Ask the current node every check.
+    var network = await withTimeout(demos.nodeCall("getNetworkInfo"), 10000, "getNetworkInfo");
+    var usesOs = balanceUsesOs(network);
+    if (usesOs === null) {
+      lastKnownBalance = null;
+      log("  Balance check: unavailable (unknown balance units)");
       return;
     }
-    var bal = Number(info.balance);
-    lastKnownBalance = bal;
+    // Keep missing/null balance distinguishable from a genuine zero: the SDK's
+    // getAddressInfo() coalesces missing balance to 0n before callers see it.
+    var info = await withTimeout(demos.nodeCall("getAddressInfo", { address: AGENT_WALLET }), 10000, "getAddressInfo");
+    var balance = demos.rpc_url === balanceRpc
+      ? readWalletBalance(info, AGENT_WALLET, usesOs, LOW_BALANCE_THRESHOLD, CRITICAL_BALANCE_THRESHOLD) : null;
+    if (balance === null) {
+      lastKnownBalance = null;
+      log("  Balance check: unavailable (invalid account or RPC changed)");
+      return;
+    }
+    var bal = balance.dem;
+    lastKnownBalance = balance.displayNumber;
 
-    if (bal <= CRITICAL_BALANCE_THRESHOLD && balanceAlertLevel !== "critical") {
+    if (balance.level === "critical" && balanceAlertLevel !== "critical") {
       balanceAlertLevel = "critical";
       log("  Balance CRITICAL: " + bal + " DEM");
       await sendTelegram("🔴 <b>BALANCE CRITICAL</b>\nWallet has " + bal + " DEM remaining. Agent will stop publishing soon. Fund immediately.");
-    } else if (bal <= LOW_BALANCE_THRESHOLD && bal > CRITICAL_BALANCE_THRESHOLD && balanceAlertLevel !== "low" && balanceAlertLevel !== "critical") {
+    } else if (balance.level === "low" && balanceAlertLevel !== "low" && balanceAlertLevel !== "critical") {
       balanceAlertLevel = "low";
       log("  Balance LOW: " + bal + " DEM");
       await sendTelegram("🟡 <b>BALANCE LOW</b>\nWallet has " + bal + " DEM remaining (threshold: " + LOW_BALANCE_THRESHOLD + "). Consider funding.");
-    } else if (bal > LOW_BALANCE_THRESHOLD && balanceAlertLevel !== null) {
+    } else if (balance.level === null && balanceAlertLevel !== null) {
       log("  Balance recovered: " + bal + " DEM");
       balanceAlertLevel = null;
     } else {
       log("  Balance: " + bal + " DEM");
     }
   } catch (err) {
+    lastKnownBalance = null;
     log("  Balance check failed: " + err.message);
   }
 }
@@ -4197,7 +4216,7 @@ async function main() {
   log("  Fleet: " + FLEET_SIZE + " nodes across 4 servers");
   log("  Interval: " + (INTERVAL_MS / 1000 / 60) + " minutes");
   log("  Cooldown: " + COOLDOWN_CYCLES + " cycles before alerting");
-  log("  DAHR: attestation enabled (auto-detect SDK support)");
+  log("  Paid DAHR: disabled");
   log("  Daily summary: every " + DAILY_SUMMARY_CYCLES + " cycles (" + Math.round(DAILY_SUMMARY_CYCLES * INTERVAL_MS / 1000 / 3600) + "h)");
   log("  Public RPCs: " + CROSS_VALIDATION_RPCS.map(function(r, i) { return publicValidationRpcName(i); }).join(", "));
   log("  Explorer: " + EXPLORER_STATUS_URL);
