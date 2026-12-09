@@ -11,6 +11,8 @@
 // Recency: attestation.available is true only with a success within 15 monitor cycles (dahr-recency.mjs), evaluated
 // when /health is served, and its bit is in the /health ETag. Breach: publish the latched dahrAvailable again -> B5
 // FAILS; drop the bit from the ETag -> B5b FAILS; serve available:true with an old last_ok_at -> A5 FAILS.
+// Paid relay is off in code (wallet-policy.mjs): the recency value is gated by paidDahrAvailable(PAID_DAHR_ENABLED, …),
+// so B5 requires that gate around the recency predicate; removing either one fails B5.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -108,7 +110,7 @@ const _healthAtt = (SRC.match(/attestation:\s*\{\s*available:[^\n]*/g) || []);
 check("B5 /health available is derived from last_ok_at per request, not from the latched dahrAvailable",
       _healthAtt.length === 1 &&
       /available:\s*healthAttAvailable\s*,/.test(_healthAtt[0]) &&
-      /var healthAttAvailable\s*=\s*attestationAvailable\(latestAttestationState\.lastOkAt,\s*Date\.now\(\),\s*DAHR_AVAILABLE_WINDOW_MS\)/.test(SRC) &&
+      /var healthAttAvailable\s*=\s*paidDahrAvailable\(PAID_DAHR_ENABLED,\s*attestationAvailable\(latestAttestationState\.lastOkAt,\s*Date\.now\(\),\s*DAHR_AVAILABLE_WINDOW_MS\)\)/.test(SRC) &&
       !/dahrAvailable/.test(_healthAtt[0]) &&
       !/latestAttestationState\s*=\s*\{[^}]*\bavailable\s*:/.test(SRC),
       _healthAtt.join(" | ") || "no /health attestation line");
