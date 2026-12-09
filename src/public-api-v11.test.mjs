@@ -51,6 +51,27 @@ function check(name, cond, detail) {
   if (cond) { passed++; console.log("  ok   " + name); }
   else { failed++; console.log("  FAIL " + name + (detail ? "  — " + detail : "")); }
 }
+// Test-only reader of getValidatorGrowth's contract: youth affects larger windows,
+// but a gap crosses each window's start independently. A null is never unexplained.
+const FIRST_COUNTED_WINDOWS = [["today", 86400000, "24 h"], ["week", 7 * 86400000, "7 days"], ["month", 30 * 86400000, "30 days"]];
+const NO_COUNT_REASONS = ["no identity has been counted on two public peerlists yet", "no store is configured on this server", "the store could not be read"];
+function firstCountedWindowsOk(fc, at, skewMs = 0) {
+  if (!fc || !Number.isFinite(at) || !Number.isFinite(skewMs) || skewMs < 0) return false;
+  const missing = FIRST_COUNTED_WINDOWS.filter(([w]) => fc[w] === null);
+  if (fc.since === null) return missing.length === 3 && NO_COUNT_REASONS.includes(fc.reason);
+  const since = Date.parse(fc.since);
+  if (!Number.isFinite(since) || (missing.length === 0) !== (fc.reason === null)) return false;
+  const clauses = typeof fc.reason === "string" ? fc.reason.split("; ") : [];
+  if (FIRST_COUNTED_WINDOWS.some(([w, , label]) => fc[w] !== null && clauses.includes("a gap in the count crosses the start of the last " + label))) return false;
+  return FIRST_COUNTED_WINDOWS.every(([w, ms, label]) => {
+    const start = at - ms;
+    if (fc[w] !== null) return since <= start + skewMs;
+    const youth = (clauses.includes("the starting set is still being counted") && since > at - skewMs)
+      || FIRST_COUNTED_WINDOWS.some(([, youngMs, youngLabel]) => youngMs <= ms && since > at - youngMs - skewMs
+        && clauses.includes("the count of new identities started less than " + youngLabel + " ago"));
+    return (since > start - skewMs && youth) || clauses.includes("a gap in the count crosses the start of the last " + label);
+  });
+}
 const count = (hay, needle) => hay.split(needle).length - 1;
 const FULL_ID = /0x[0-9a-fA-F]{64}/;
 const IPV4 = /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/;
@@ -776,6 +797,52 @@ check("H30 a record without a block publishes none: null, not block 0", SRC.incl
 check("H34 the agent's own version label is this release's (it read 6.9 through three releases): /version, /docs and /federate say 7.2", /^const AGENT_VERSION = "7\.2";/m.test(SRC));
 check("H32 the homepage has no 'Sync' column and no 'at head' label; the count is 'within 100 blocks of the highest seed'", !/>Sync<\/th>/.test(HOME) && !/sync_pct/.test(HOME) && !/>at head</.test(HOME) && HOME.includes('<p class="k">within 100 blocks of the highest seed</p>'));
 check("H33 the homepage shows no median when nothing was compared (one seed's height is not a median), and no dash for a latency that was not observed", HOME.includes("setOdometer(compared && isNum(a.median_block) ? a.median_block : null, compared ? undefined : 'not computed');") && !HOME.includes("no latency this cycle"));
+// G2's served predicate also runs on fixed counterexamples in --static. These are
+// contract cases, not a reconstruction of runtime gaps or its counting algorithm.
+{
+  const at = Date.parse("2026-12-09T00:00:00.000Z"), day = 86400000;
+  const iso = (age) => new Date(at - age).toISOString();
+  const covered = { today: 0, week: 9, month: 16, since: "2026-10-02T09:08:37.252Z", reason: null, note: "fixture" };
+  const gap = (label) => "a gap in the count crosses the start of the last " + label;
+  const young = (label) => "the count of new identities started less than " + label + " ago";
+  const cases = [
+    ["covered figures", covered, true],
+    ["served counterexample: week gap, month 16", { ...covered, week: null, reason: gap("7 days") }, true],
+    ["today gap does not hide the week", { ...covered, today: null, reason: gap("24 h") }, true],
+    ["each of several gaps names its window", { ...covered, today: null, week: null, reason: gap("24 h") + "; " + gap("7 days") }, true],
+    ["all three windows have gap reasons", { ...covered, today: null, week: null, month: null, reason: FIRST_COUNTED_WINDOWS.map(([, , label]) => gap(label)).join("; ") }, true],
+    ["no count yet", { ...covered, today: null, week: null, month: null, since: null, reason: "no identity has been counted on two public peerlists yet" }, true],
+    ["no store configured", { ...covered, today: null, week: null, month: null, since: null, reason: "no store is configured on this server" }, true],
+    ["store read failed", { ...covered, today: null, week: null, month: null, since: null, reason: "the store could not be read" }, true],
+    ["unknown reason with since null", { ...covered, today: null, week: null, month: null, since: null, reason: "some count is incomplete" }, false],
+    ["no-store reason cannot have a figure", { ...covered, week: null, month: null, since: null, reason: "no store is configured on this server" }, false],
+    ["store-failure reason cannot have a figure", { ...covered, week: null, month: null, since: null, reason: "the store could not be read" }, false],
+    ["starting set", { ...covered, today: null, week: null, month: null, since: iso(-day / 24), reason: "the starting set is still being counted" }, true],
+    ["less than a day covers no window", { ...covered, today: null, week: null, month: null, since: iso(day / 2), reason: young("24 h") }, true],
+    ["less than a week leaves week and month null", { ...covered, week: null, month: null, since: iso(2 * day), reason: young("7 days") }, true],
+    ["less than a month leaves only month null", { ...covered, month: null, since: iso(10 * day), reason: young("30 days") }, true],
+    ["gap and youth clauses can coexist", { ...covered, today: null, month: null, since: iso(10 * day), reason: gap("24 h") + "; " + young("30 days") }, true],
+    ["exact week boundary is covered", { ...covered, month: null, since: iso(7 * day), reason: young("30 days") }, true],
+    ["week null without its reason", { ...covered, week: null, reason: "some count is incomplete" }, false],
+    ["another window's gap does not explain the week", { ...covered, week: null, reason: gap("24 h") }, false],
+    ["a gap reason cannot name a covered month", { ...covered, week: null, reason: gap("7 days") + "; " + gap("30 days") }, false],
+    ["one named gap does not explain two nulls", { ...covered, today: null, week: null, reason: gap("7 days") }, false],
+    ["old count cannot use a youth reason", { ...covered, week: null, reason: young("7 days") }, false],
+    ["a wider youth phrase does not explain a shorter null", { ...covered, week: null, month: null, since: iso(2 * day), reason: young("30 days") }, false],
+    ["a young window cannot carry a figure", { ...covered, month: null, since: iso(2 * day), reason: young("30 days") }, false],
+    ["all figures still require old enough since", { ...covered, since: iso(2 * day) }, false],
+    ["null reason with a null window", { ...covered, week: null }, false],
+    ["a reason with no null windows", { ...covered, reason: gap("7 days") }, false],
+    ["no count yet cannot have a figure", { ...covered, since: null, reason: "no identity has been counted on two public peerlists yet" }, false],
+    ["coarse response time permits a boundary figure", { ...covered, month: null, since: iso(7 * day - 500), reason: young("30 days") }, true, 1000],
+    ["coarse response time permits a youth null", { ...covered, week: null, month: null, since: iso(7 * day + 500), reason: young("7 days") }, true, 1000],
+    ["the same premature figure fails without skew", { ...covered, month: null, since: iso(7 * day - 500), reason: young("30 days") }, false],
+    ["small skew does not excuse a day of missing coverage", { ...covered, since: iso(29 * day) }, false, 1000]
+  ];
+  for (const [name, fc, expected, skew = 0] of cases) {
+    check("G2 fixture: " + name, firstCountedWindowsOk(fc, at, skew) === expected, JSON.stringify(fc));
+  }
+}
 if (STATIC_ONLY) {
   console.log("\n[" + TAG + "] served checks skipped (--static)");
   console.log("\n[" + TAG + "] " + passed + " passed, " + failed + " failed");
@@ -796,7 +863,13 @@ try {
   const again = etag ? await get("/organism", { "If-None-Match": etag }) : { status: 0 };
   check("S4 conditional GET answers 304", !!etag && again.status === 304, etag + " -> " + again.status);
 
-  const health = (await get("/health")).body;
+  const healthResponse = await get("/health");
+  const health = healthResponse.body;
+  // HTTP Date belongs to this response and has whole-second precision. If absent,
+  // capture the client time now, with the same 60 s clock allowance as the honesty guard.
+  const healthDate = Date.parse(healthResponse.headers.get("date") || "");
+  const growthAt = Number.isFinite(healthDate) ? healthDate : Date.now();
+  const growthSkewMs = Number.isFinite(healthDate) ? 1000 : 60000;
   const ag = health.agreement || {};
   check("S5 agreement in the unknown state carries no comparison", ag.state !== "unknown" || (ag.aligned_nodes === null && ag.block_spread === null));
   const vg = health.validator_growth || {};
@@ -890,9 +963,8 @@ try {
   check("G1 validator_growth.first_counted: exactly its keys, each window an integer or null, since an ISO time or null",
     fc && Object.keys(fc).sort().join(",") === "month,note,reason,since,today,week" && WIN.every((w) => fc[w] === null || (Number.isInteger(fc[w]) && fc[w] >= 0))
       && (fc.since === null || !Number.isNaN(Date.parse(fc.since))) && typeof fc.note === "string", JSON.stringify(fc));
-  check("G2 a window without a figure has a reason, and a later window never has a figure when an earlier one has none",
-    fc && (WIN.every((w) => fc[w] !== null) ? fc.reason === null : typeof fc.reason === "string" && fc.reason.length > 0)
-      && !(fc.today === null && fc.week !== null) && !(fc.week === null && fc.month !== null), JSON.stringify(fc));
+  check("G2 each window is covered since its start, or is null with its own gap or count-age reason",
+    firstCountedWindowsOk(fc, growthAt, growthSkewMs), JSON.stringify(fc));
   check("G3 the 1.0 today, week and month are numbers, equal to first_counted where it has a figure, and never above the rows counted after the starting set",
     fc && WIN.every((w) => Number.isInteger(vg[w]) && vg[w] >= 0 && vg[w] <= vg.discovered && (fc[w] === null || fc[w] === vg[w])) && vg.today <= vg.week && vg.week <= vg.month, JSON.stringify([vg.today, vg.week, vg.month, fc]));
   const firstTimes = (cat.rows || []).map((r) => Date.parse(r.first_seen)).filter((t) => !Number.isNaN(t));
