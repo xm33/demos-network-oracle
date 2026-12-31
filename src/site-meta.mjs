@@ -13,6 +13,10 @@ export const SITE_META = {
     title: "Demos Network Oracle",
     description: "Independent · not an official Demos product. A watch-only public observability layer for the Demos public testnet. Observe. Explain."
   },
+  "/reading": {
+    title: "The full reading, field by field · DNO",
+    description: "Every field of the latest public reading, with its reason, its source and its own clock: the public seeds, the validator list, the direct watch and the last 24 hours."
+  },
   "/sources": {
     title: "Sources · Demos Network Oracle",
     description: "What DNO reads, which of it enters status, and which endpoints publish it."
@@ -81,7 +85,7 @@ export function pageMeta(route, assets) {
     + touch;
 }
 
-// The 11 canonical URLs. No lastmod: DNO keeps no page edit dates, and a date nothing backs would be a claim.
+// The 12 canonical URLs. No lastmod: DNO keeps no page edit dates, and a date nothing backs would be a claim.
 export function sitemapXml() {
   return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
     + SITE_ROUTES.map(function(r) { return "  <url><loc>" + escHtml(PUBLIC_ORIGIN + r) + "</loc></url>\n"; }).join("")

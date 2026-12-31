@@ -74,6 +74,19 @@ export function compareBlockIdentity(seedResults, hashes, observedAtMs) {
   return base;
 }
 
+// The same comparison for a round in which validators were read in a seed's place (fallback_block_identity on /health): the
+// sources are the seeds with their own height and the validators that answered as listed with one. witnessRows: { key, height };
+// witnessHashes: Map key → hash. Counts only, no name, no key and no hash. Like block_identity it enters nothing.
+export function compareFallbackIdentity(seedResults, seedHashes, witnessRows, witnessHashes, observedAtMs) {
+  var hashes = Object.assign({}, seedHashes), rows = (seedResults || []).concat((witnessRows || []).map(function(w) {
+    hashes["validator:" + w.key] = witnessHashes.get(w.key) || null;
+    return { name: "validator:" + w.key, ok: true, height_source: "self", block: w.height };
+  }));
+  var r = compareBlockIdentity(rows, hashes, observedAtMs);
+  return { version: r.version, state: r.state, height: r.height, sources_with_valid_hash: r.seeds_with_valid_hash, sources_compared: r.seeds_compared, sources_other_height: r.seeds_other_height,
+    distinct_hashes: r.distinct_hashes, observed_at: r.observed_at, reason: r.reason === "fewer_than_two_seeds_with_hash" ? "fewer_than_two_sources_with_hash" : r.reason, enters_status: false };
+}
+
 // A count of the rounds' outcomes over the last hour: how often there was a comparison and what it found. It keeps
 // states and times only — no height and no hash — so it can never become a comparison across rounds.
 export function createBlockIdentityTracker(windowMs) {

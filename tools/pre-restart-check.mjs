@@ -56,12 +56,14 @@ if (!seedsGiven) { try { rpcs = (await import("../src/fleet.config.mjs")).FLEET_
 // a run with seed arguments that must not depend on the folder sets both names, as the suites do.)
 if (!seedsGiven) {
   try {
-    readFileSync(".env", "utf8").split("\n").forEach((line) => { const m = line.match(/^([^#=]+)=(.*)$/); const k = m ? m[1].trim() : null; if (k === "VALIDATOR_WATCH_DIALS" || k === "LOG_DIR") process.env[k] = m[2].trim(); });
+    readFileSync(".env", "utf8").split("\n").forEach((line) => { const m = line.match(/^([^#=]+)=(.*)$/); const k = m ? m[1].trim() : null; if (k === "VALIDATOR_WATCH_DIALS" || k === "LOG_DIR" || k === "DNO_NETWORK") process.env[k] = m[2].trim(); });
   } catch (e) { /* no .env here: the process's environment stands */ }
 }
 // As the agent: the validator list is always read; published addresses are dialed unless the switch is off.
 const { dialsEnabled } = await import("../src/validator-watch.mjs");
 const dials = dialsEnabled(process.env.VALIDATOR_WATCH_DIALS);
+// Set to mainnet, the agent makes other reads from other seeds (src/networks.mjs): then those are checked, after the SDK as above.
+if (!seedsGiven && (await import("../src/networks.mjs")).networkProfile(process.env.DNO_NETWORK).open) process.exit(await (await import("./mainnet-check.mjs")).mainnetCheck({ dials }));
 // With the seeds given as arguments the agent's store in this folder is not read either: no kept candidates.
 // --dial given by hand is ignored: the switch decides, as it does in the agent.
 process.exit(await run([...(dials ? ["--dial"] : []), ...process.argv.slice(2).filter((a) => a !== "--dial")], Object.assign({ agentReads: true, sdkReplaced, rpcs }, seedsGiven ? { kept: null } : {})));

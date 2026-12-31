@@ -34,20 +34,31 @@ import { initConsensus, pollAndProcessConsensus, getConsensusState } from "./con
 import { PUBLIC_SIGNAL_TYPES, NON_PUBLIC_SIGNAL_TYPES, toPublicSignals } from "./signal-projection.mjs";
 import { isValidIdentity, truncIdentity, sanitizeHeight, sanitizeLabel, versionOf, escHtml, probeErrorCategory, adminTokenMatches, MIN_ADMIN_TOKEN_LENGTH, resolvePublicProbeOrigin, mapWithConcurrency, cappedJson, cappedText } from "./public-safety.mjs";
 import * as FLEET_CONFIG from "./fleet.config.mjs"; // optional keys (e.g. LOCAL_INFO_URL) are read from here without breaking older configs
-import { runValidatorRound, createWatchHistory, createFirstAgreedStore, keyOf, publicOnChainValidators, publicValidatorWatch, roundLogLine, validatorsSentence, listedStatus, dialsEnabled } from "./validator-watch.mjs";
+import { runValidatorRound, createWatchHistory, createFirstAgreedStore, keyOf, publicOnChainValidators, listShown, publicValidatorWatch, roundLogLine, validatorsSentence, listedStatus, dialsEnabled } from "./validator-watch.mjs";
 import { leadCount, cycleSeeds, seedsCalm, trendReason, tileMedian, tileSeeds, tileOnChain, tileAnswered, tilesBetween, figureClocks, listSource, fieldReason } from "./home-cycle.mjs";
 import { readSeedInfo, seedsSufficient } from "./seed-read.mjs";
 import { pageMeta, sitemapXml, icoFromPng, notFoundPage, wantsHtml, NOT_FOUND_JSON } from "./site-meta.mjs";
-import { compareBlockIdentity, createBlockIdentityTracker, describeBlockIdentity } from "./block-identity.mjs";
+import { compareBlockIdentity, compareFallbackIdentity, createBlockIdentityTracker, describeBlockIdentity } from "./block-identity.mjs";
 import { RULE, assess, stepConditionRecords, clockRound, newHeightClock, stepHeightClock, heightMovementOf, VALIDATORS_SOURCE } from "./status-rule.mjs";
-import { createCandidateStore, nextCandidates, readWitnesses, witnessSnapshot } from "./witnesses.mjs";
+import { createPublicSeries, SERIES_WINDOWS, SERIES_SLOT_MS } from "./public-series.mjs";
+import { networkProfile, networkLogDir, networkText, networkPage, networkContext, docsText, schemaText } from "./networks.mjs";
+import { homeNoJs } from "./home-nojs.mjs";
+import { standInLine, keptLine } from "./home-lock.mjs";
+import { readingPage } from "./reading-page.mjs";
+import { createOpenReads, backfillBlocks } from "./open-reads.mjs";
+import { createCandidateStore, nextCandidates, poolClocks, readWitnesses, witnessSnapshot } from "./witnesses.mjs";
 import { sentinelStatePath } from "./sentinel-state.mjs";
 import { readFleetViewConfig, exporterUrl, parseNodeMetrics, buildFleetView, renderFleetPage, FLEET_VIEW_RULE } from "./fleet-view.mjs";
 import { attestationAvailable, dahrWindowMs, createDahrErrorLog, etagWithAttestation } from "./dahr-recency.mjs";
 
 // --- Logging setup ---
 var DNO_ADMIN_TOKEN = process.env.DNO_ADMIN_TOKEN || "";
-var LOG_DIR = process.env.LOG_DIR || "logs";
+// The network DNO reads (networks.mjs), from DNO_NETWORK; demos-testnet when it is not set. An unknown shape stops the start.
+const NETWORK = networkProfile(process.env.DNO_NETWORK);
+const PUBLIC_CONTEXT = networkContext(NETWORK);
+const OPEN_READS = NETWORK.open ? createOpenReads(NETWORK) : null;   // null: nodes answer /info, as on the testnet
+var LOG_ROOT = process.env.LOG_DIR || "logs";
+var LOG_DIR = networkLogDir(LOG_ROOT, NETWORK);
 try { mkdirSync(LOG_DIR, { recursive: true }); } catch(e) {}
 var LOG_FILE = join(LOG_DIR, "agent.log");
 var MAX_RETRIES = 3;
@@ -163,7 +174,9 @@ function parseInstanceRole(rawRole) {
 }
 const INSTANCE_ROLE_CONFIG = parseInstanceRole(process.env.INSTANCE_ROLE);
 const INSTANCE_ROLE = INSTANCE_ROLE_CONFIG.effective;
-const INSTANCE_ROLE_CAN_PUBLISH = INSTANCE_ROLE_CONFIG.can_publish;
+// Posts are made with the wallet on its own network. While DNO reads mainnet it makes none: a post would name a network
+// other than the one it was read from.
+const INSTANCE_ROLE_CAN_PUBLISH = INSTANCE_ROLE_CONFIG.can_publish && !NETWORK.open;
 const PRIMARY_ORACLE_URL = process.env.PRIMARY_ORACLE_URL || "";
 let primaryLastSeen = 0; // timestamp of last successful primary health fetch
 let primarySilentCycles = 0;
@@ -250,7 +263,9 @@ var publicIncidentCounters = { obsBad: 0, obsGood: 0, degBad: 0, degGood: 0, uns
 var publicBackfillChecked = false;
 const CONSENSUS_ENABLED = process.env.CONSENSUS_ENABLED === "1";     // Path 2 (2026-06-10): disabled by default - zero reports ever received
 var ORGANISM_SCHEMA = '{"error":"schema file not loaded"}'; // Phase 1 contract
-try { ORGANISM_SCHEMA = readFileSync("organism.schema.json", "utf8"); } catch (e) { console.error("[schema] organism.schema.json not loaded: " + e.message); }
+var SERIES_SCHEMA = '{"error":"schema file not loaded"}';
+try { SERIES_SCHEMA = schemaText(readFileSync("series.schema.json", "utf8"), NETWORK); } catch (e) { console.error("[schema] series.schema.json not loaded: " + e.message); }
+try { ORGANISM_SCHEMA = schemaText(readFileSync("organism.schema.json", "utf8"), NETWORK); } catch (e) { console.error("[schema] organism.schema.json not loaded: " + e.message); }
 
 // The API index page. Site-kit markers are filled per request (the kit is defined further down).
 function docsEntry(path, text) { return '<div><dt><code>' + path + '</code></dt><dd>' + text + '</dd></div>'; }
@@ -263,18 +278,21 @@ var DOCS_HTML = '<!doctype html><html lang="en"><head><meta charset="utf-8"><tit
 '<li><a href="#reading">The reading</a></li><li><a href="#identities">Peer-listed identities</a></li><li><a href="#pages">Pages</a></li><li><a href="#integration">Integration</a></li><li><a href="#internal">Internal only</a></li></ol></details>' +
 '<article class="prose">' +
 '<section id="reading"><h2>The reading</h2><dl class="kv docs-kv">' +
-docsEntry('GET /organism', 'Default context. The compact public reading: 17 required fields plus the additive 1.1 fields (observed_at, data_quality_reason, height_last_advanced_at, height_static_seconds, active_public_conditions, agreement_detail, last_24h.critical_public_incidents_in_window, last_24h.chain_movement.blocks_advanced) and the additive 1.2 fields (witnesses: what the reading rests on, as counts; height_standstill_after_seconds: after this long without a new height a reading that would be stable is degraded). No fleet data. ETag / 304 between observations.') +
+docsEntry('GET /organism', 'Default context. The compact public reading: 17 required fields plus the additive 1.1 fields (observed_at, data_quality_reason, height_last_advanced_at, height_static_seconds, active_public_conditions, agreement_detail, last_24h.critical_public_incidents_in_window, last_24h.chain_movement.blocks_advanced) and the additive 1.2 fields (witnesses: what the reading rests on, as counts, with the clocks of the validators read where the list has one source; height_standstill_after_seconds: after this long without a new height a reading that would be stable is degraded) and context (the network and, where its genesis is pinned, the chain this body is about; /health, /incidents, /series, /catalog, /catalog/lookup and /peers carry the same value, and the ETags hold it: do not join bodies whose context differs). No fleet data. ETag / 304 between observations.') +
 docsEntry('GET /organism/schema', 'The JSON Schema contract: stability policy, enums, changelog.') +
-docsEntry('GET /health', 'The same labels and reasons without the summary sentence, and their parts: publicNodes (each seed, with height_source), witnesses, signals, validator_growth (seed counts and peer-listed identities; online and synced are listed in mixed_fields; first_counted has the identities first counted in the last 24 h, 7 days and 30 days, null for a window the count does not cover or that a gap in the count crosses), attestation (DAHR attempted on the cross-check RPCs, not on the seeds whose answers enter status: available, last_count, last_ok_at), on_chain_publication (currently "disabled"), on_chain_validators (the on-chain validators table as the public seeds list it: counts by status and minValidatorStake, each only when at least two seeds return the same answer, and how many ACTIVE keys DNO first counted in the last 24 h, 7 days and 30 days) and validator_watch (what DNO saw when it dialed the address each ACTIVE validator published on chain: counts only, never an address). While two seeds give their own height neither of the last two enters status; when fewer do, validators that answered as listed stand in, and witnesses says so. Neither object is in /organism. block_identity: whether the seeds that reported the same height in this round reported the same block hash (state same_block / different_block / mixed / no_shared_height / insufficient, the height, how many seeds had a hash and how many were compared, distinct_hashes, a 16-character hash_prefix when they agree, the round\'s observed_at, spread_ms between the compared answers, a sentence, and last_hour counts of rounds); the seeds\' own hashes, read in the same /info as their heights, compared within one round only; it enters no status field.') +
+docsEntry('GET /health', 'The same labels and reasons without the summary sentence, and their parts: publicNodes (each seed, with height_source), witnesses, signals, validator_growth (seed counts and peer-listed identities; <code>online</code> and <code>synced</code> are listed in <code>mixed_fields</code>; first_counted has the identities first counted in the last 24 h, 7 days and 30 days, null for a window the count does not cover or that a gap in the count crosses), attestation (DAHR attempted on the cross-check RPCs, not on the seeds whose answers enter status: available, last_count, last_ok_at), on_chain_publication (currently "disabled"), on_chain_validators (the on-chain validators table as the public seeds list it: counts by status and minValidatorStake, each only when at least two seeds return the same answer, and how many ACTIVE keys DNO first counted in the last 24 h, 7 days and 30 days) and validator_watch (what DNO saw when it dialed the address each ACTIVE validator published on chain: counts only, never an address). While two seeds give their own height neither of the last two enters status; when fewer do, validators that answered as listed stand in, and witnesses says so. Neither object is in /organism. block_identity: whether the seeds that reported the same height in this round reported the same block hash (state same_block / different_block / mixed / no_shared_height / insufficient, the height, how many seeds had a hash and how many were compared, distinct_hashes, a 16-character hash_prefix when they agree, the round\'s observed_at, spread_ms between the compared answers, a sentence, and last_hour counts of rounds); the seeds\' own hashes, read in the same /info as their heights, compared within one round only; it enters no status field. Where the validator list has one source, two more: validator_watch.kept_pool (what the validators DNO keeps answered in a round without a usable list, as counts with their clocks; null while a list is shown) and fallback_block_identity (the same comparison for a reading in which validators stood in; null otherwise).') +
+docsEntry('GET /series', 'The record behind the homepage graphs: DNO\'s readings and the seeds\' median height in time buckets, and the count of validators listed ACTIVE. ?window=24h|7d|30d|1y. null means not read; a bucket says how many rounds it holds and how many were expected. On mainnet it also says how many validators sampled blocks record, which is not a count of who is online. It starts again when DNO moves to another network. The Age header is how long ago this body was made.') +
+docsEntry('GET /series/schema', 'The JSON Schema of /series: additive only within its series_version.') +
 docsEntry('GET /incidents', 'Public records. ?status=active|resolved, ?limit=1–500. Condition records carry kind=condition and are counted in active_public_conditions; /organism active_incidents does not count them. A record may carry note, a dated note DNO added later; the stored record is never edited.') +
 '</dl></section>' +
 '<section id="identities"><h2>Peer-listed identities</h2><dl class="kv docs-kv">' +
 docsEntry('GET /catalog', 'Identities listed on the public seeds\' peerlists, kept after two public peerlists have listed them (one peerlist brings at most 50 new identities into that count per crawl): first recorded (first_seen), last listed, and what the peerlists reported in the latest crawl. ?q= filters by the end of a display name or a truncated key; ?listed=now|not by whether the latest crawl listed the row. ETag / 304 between observations. Never dialed.') +
 docsEntry('GET /catalog/lookup?key=0x…', 'Exact check of one full key against the catalog and the configured seeds. Returns the sanitized row only, never a key. on_chain says where that key stands on the agreed validators list (ACTIVE, UNSTAKING, other or not_listed), only while two seeds return the same list, read in the last 300 s.') +
-docsEntry('GET /peers', 'The latest crawl only: truncated identities with the peer-reported height, online flag, sync status and how many public peerlists listed them. Connections are never exposed.') +
+docsEntry('GET /peers', 'The latest crawl only: truncated identities with the peer-reported height, peerlist presence flag, sync status and how many public peerlists listed them. Connections are never exposed.') +
 '</dl></section>' +
 '<section id="pages"><h2>Pages</h2><dl class="kv docs-kv">' +
-docsEntry('GET /', 'The homepage: the reading, the seeds, the on-chain validators and the peer-listed identities. HTML; the reading is also written into the page for readers without JavaScript.') +
+docsEntry('GET /', 'The homepage: the reading, the counts, the graphs and the public records. HTML; the reading is also written into the page for readers without JavaScript.') +
+docsEntry('GET /reading', 'The full reading, field by field: each field with its reason, the seeds, the on-chain validators and the peer-listed identities. HTML, written the same way for readers without JavaScript.') +
 docsEntry('GET /methodology', 'How each value is derived, and where the observation stops.') +
 docsEntry('GET /about-demos', 'Validators, shards, node health and DAHR, as the Demos docs describe them, and what DNO sees of each.') +
 docsEntry('GET /sources', 'What DNO reads, and which of it enters status.') +
@@ -301,6 +319,7 @@ docsEntry('GET /consensus', CONSENSUS_ENABLED ? 'An experiment that collects oth
 '<p>An address nothing serves answers 404: a page when the request accepts HTML, a JSON error otherwise.</p></section>' +
 '<section id="internal"><h2>Internal only</h2><p>Fleet views, an internal fleet page, <code>/history</code> and <code>/history/export</code>, are served on DNO\'s internal listener only (INTERNAL_PORT). The public site answers 404 for them.</p></section>' +
 '</article></div></main><!--dno:footer--></body></html>';
+DOCS_HTML = docsText(DOCS_HTML, NETWORK);
 
 // FIX BUG 6: Write budget constants (SuperColony rate limits)
 const DAILY_PUBLISH_LIMIT = 15;
@@ -308,9 +327,24 @@ const HOURLY_PUBLISH_LIMIT = 5;
 let publishTimestamps = []; // rolling window of publish times
 
 var HOMEPAGE_HTML = "";
-try { HOMEPAGE_HTML = readFileSync("homepage.html", "utf8"); } catch(e) { HOMEPAGE_HTML = "<html><body><h1>Homepage not found</h1></body></html>"; }
+try { HOMEPAGE_HTML = networkPage(readFileSync("homepage.html", "utf8"), "homepage.html", NETWORK); } catch(e) { HOMEPAGE_HTML = "<html><body><h1>Homepage not found</h1></body></html>"; }
+// /reading: the homepage's document around reading.html (src/reading-page.mjs). Both are filled below for readers without JavaScript.
+var READING_HTML = "";
+try { READING_HTML = networkPage(readingPage(readFileSync("homepage.html", "utf8"), readFileSync("reading.html", "utf8")), "reading.html", NETWORK); } catch(e) { READING_HTML = "<html><body><h1>Reading page not found</h1></body></html>"; }
 // Server-side fill for readers without JavaScript (and for agents that fetch / as HTML). Each replacement targets
-// one exact marker in homepage.html; src/public-api-v11.test.mjs asserts every marker is present exactly once.
+// one exact marker in homepage.html or reading.html; src/public-api-v11.test.mjs asserts every marker is present exactly once.
+// The graphs' numbers as tables, for a reader without JavaScript (graph-tables.mjs). /series keeps its own short cache.
+// The hostname of each configured seed, for the page's count of distinct hostnames. HOME_ORG_SOURCE says where the page's organization
+// count comes from: "operator" counts the operator labels configured in PUBLIC_NODES (the operator's decision, 30 December 2026); null shows Unknown.
+var HOME_ORG_SOURCE = "operator";
+function seedHosts() { var out = {}; for (var n in PUBLIC_NODES) { try { out[n] = new URL(PUBLIC_NODES[n].url).hostname; } catch (e) {} } return out; }
+function homeLockNoJs(html, c, hv) {
+  var o = { intervalMs: MONITOR_INTERVAL_MS, seedNames: Object.keys(PUBLIC_NODES), heightsSince: OWN_HEIGHT_SINCE }, at = Date.now(), ag = c.agreement || {};
+  var organism = { api_version: c.api_version, context: networkContext(NETWORK), status: c.status, status_reason: c.status_reason, observed_at: c.observed_at, staleness_seconds: c.staleness_seconds,
+    active_public_conditions: c.active_public_conditions, witnesses: c.witnesses, data_quality_reason: c.data_quality_reason, agreement_detail: { aligned_nodes: ag.aligned_nodes, total_nodes: ag.total_nodes, median_block: ag.median_block, block_spread: ag.block_spread } };
+  return homeNoJs(html.replace('id="seed-hosts" hidden', 'id="seed-hosts" hidden data-orgs="' + (HOME_ORG_SOURCE || "") + '"'), { organism: organism, health: { on_chain_validators: hv.on_chain_validators, validator_watch: hv.validator_watch, publicNodes: latestPublicNodes || [], observed_at: c.observed_at },
+    hosts: seedHosts(), orgs: HOME_ORG_SOURCE === "operator", mainnet: NETWORK.open, day: publicSeries ? publicSeries.read("24h", at, o) : null, week: publicSeries ? publicSeries.read("7d", at, o) : null });
+}
 var HOME_TONE = {
   status: { stable: "ok", degraded: "warn", unstable: "bad", unknown: "unknown" },
   trend: { improving: "ok", stable: "neutral", worsening: "warn", unknown: "unknown" },
@@ -353,7 +387,7 @@ function subpageNoJs(html) {
   try { return fillLiveNoJs(html, computeCanonicalState().observed_at); } catch (e) { return html; }
 }
 var HOME_MARKERS = {
-  panel: '<div class="panel" id="panel" data-state="pending">',
+  panel: '<div class="k-first-screen-card" id="panel" data-state="pending">',
   status: '<span class="ind" id="status-ind" data-tone="pending"></span><span id="status-value">READING</span>',
   seeds: '<p class="seeds" id="seeds-line" aria-live="polite">The first request to /organism is in flight.</p>',
   insufficient: '<p class="insufficient" id="insufficient" hidden>',
@@ -363,9 +397,12 @@ var HOME_MARKERS = {
   summary: '<p class="summary" id="summary" data-src="api">reading</p>',
   observedAt: '<span id="obs-at">not read yet</span>',
   countdown: '<span id="countdown">first read in progress</span>',
+  fallbackDisclosure: '<p class="fallback-disclosure" id="fallback-disclosure" hidden></p>',
+  openingConditions: '<p class="opening-conditions" id="opening-conditions" hidden></p>',
+  witnessRule: '<p class="seeds-cap" id="ctx-witness-rule" hidden><a href="/methodology#witnesses">How validators stand in</a></p>',
   apiVersion: '<span id="api-v">reading</span>',
   bandStatus: '<span class="ind" id="band-ind" data-tone="pending"></span><span id="band-status">reading</span>',
-  between: '<span id="tile-between">Neither validator figure shows how many validators are online.</span> <a href="#validators" id="tile-between-a">Validators on chain</a>',
+  between: '<span id="tile-between">Neither validator figure shows how many validators are online.</span> <a href="/methodology#validators" id="tile-between-a">How these figures are read</a>',
   tiles: { median: homeTileMarker("median"), seeds: homeTileMarker("seeds"), onchain: homeTileMarker("onchain"), answered: homeTileMarker("answered") },
   // Explain this reading (a native <details>, so it opens without JavaScript): the status word twice, each figure's
   // source clock, the seeds line in full, each field's value and reason, and the old banner's detail when insufficient.
@@ -377,22 +414,28 @@ var HOME_MARKERS = {
   xInsufficient: '<p class="xnote" id="x-insufficient" hidden>',
   cards: { trend: homeCardMarker("trend"), risk: homeCardMarker("risk"), confidence: homeCardMarker("confidence"), data_quality: homeCardMarker("data_quality"), reading_agreement: homeCardMarker("reading_agreement") }
 };
-// W1-2. Below the reading panel the values are filled by the page's script only. For readers without JavaScript each
+// W1-2. From the condition records on, the values are filled by the page's script only, except where the agent fills them. For readers without JavaScript each
 // one still saying "reading" is marked and says so; the script turns every marked value back into its own pending word
-// before its first read. Only the HTML between the panel's end and the page script is touched.
+// before its first read. Only the HTML between the condition records (on /reading: its detailed part) and the page script is touched.
 function markScriptOnly(html) {
-  var from = html.indexOf('<p class="bound">'), to = from < 0 ? -1 : html.indexOf('<script', from);
+  var from = html.indexOf('<div id="incidents">'); if (from < 0) from = html.indexOf('<div class="r5 lk" id="full-reading">');
+  var to = from < 0 ? -1 : html.indexOf('<script', from);
   if (from < 0 || to < 0) return html;
   return html.slice(0, from) + html.slice(from, to).replace(/<([a-z][a-z0-9]*)((?:\s[^>]*)?)>reading<\/\1>/g, '<$1$2 data-nojs>shown with JavaScript</$1>') + html.slice(to);
 }
 function renderHomepageNoJs(html) {
   try {
     var c = computeCanonicalState();
-    if (!c.observed_at) return html;            // nothing observed yet: the page's own pending state is accurate
+    var hasObservationText = typeof c.observed_at === "string" && c.observed_at.length > 0 && c.data_quality_reason !== "no_observation";
+    var hasObservation = hasObservationText && Number.isFinite(Date.parse(c.observed_at));
+    var unknownObservationTime = hasObservationText && !hasObservation;
+    var stale = c.data_quality_reason === "stale" || (hasObservation && (!Number.isFinite(c.staleness_seconds) || c.staleness_seconds > 300));
     var e = escHtml;
-    html = html.replace(HOME_MARKERS.panel, '<div class="panel" id="panel" data-state="live">');
+    html = html.replace(HOME_MARKERS.panel, '<div class="k-first-screen-card" id="panel" data-state="' + (unknownObservationTime ? "unknown-age" : hasObservation ? (stale ? "stale" : "live") : "no-observation") + '">');
+    if (stale || unknownObservationTime) html = html.replace('<body>', '<body data-reading-snapshot="true" data-health-snapshot="true">');
     html = html.replace(HOME_MARKERS.status, '<span class="ind" id="status-ind" data-tone="' + homeTone("status", c.status) + '"></span><span id="status-value">' + e(String(c.status || "unknown").toUpperCase()) + '</span>');
-    html = html.replace(HOME_MARKERS.bandStatus, '<span class="ind" id="band-ind" data-tone="' + homeTone("status", c.status) + '"></span><span id="band-status">' + e(String(c.status || "unknown")) + '</span>');
+    var statusWord = String(c.status || "unknown");
+    html = html.replace(HOME_MARKERS.bandStatus, '<span class="ind" id="band-ind" data-tone="' + homeTone("status", c.status) + '"></span><span id="band-status">' + e(stale && statusWord !== "unknown" ? "Was " + statusWord : statusWord) + '</span>');
     // The band and the seeds line (src/home-cycle.mjs, the same file the page's script carries): the reading's median
     // block and seeds, the list read's ACTIVE count and the watch round's answered count, each on its own clock; then
     // what status is made of in this observation. The API's status_reason is not on the card; it stays in /organism.
@@ -404,7 +447,7 @@ function renderHomepageNoJs(html) {
       html = html.replace(HOME_MARKERS.tiles[tk], '<p class="tv' + (tl.n === null ? ' none' : '') + '" id="tile-' + tk + '-v">' + e(tl.value) + (tl.unit ? ' <span class="tu">' + e(tl.unit) + '</span>' : '') + '</p><p class="ts" id="tile-' + tk + '-s" data-src="api">' + e(tl.line || "") + '</p>');
     }
     var btw = tilesBetween(tiles.onchain.n, tiles.answered.n);
-    html = html.replace(HOME_MARKERS.between, '<span id="tile-between">' + e(btw.text) + '</span> <a href="#validators" id="tile-between-a">' + e(btw.link) + '</a>');
+    html = html.replace(HOME_MARKERS.between, '<span id="tile-between">' + e(btw.text) + '</span> <a href="/methodology#validators" id="tile-between-a">How these figures are read</a>');
     var seedR = { publicNodes: latestPublicNodes || [], agreement: c.agreement, data_quality_reason: c.data_quality_reason,
       staleness_seconds: c.staleness_seconds, height_static_seconds: c.height_static_seconds, active_incidents: c.active_incidents,
       witnesses: c.witnesses, height_standstill_after_seconds: c.height_standstill_after_seconds };
@@ -424,7 +467,22 @@ function renderHomepageNoJs(html) {
     }
     // The reading's sentence, verbatim, and its clock and API version: the first screen's own fields (V7).
     if (typeof c.summary === "string" && c.summary) html = html.replace(HOME_MARKERS.summary, '<p class="summary" id="summary" data-src="api">' + e(c.summary) + '</p>');
-    html = html.replace(HOME_MARKERS.observedAt, '<span id="obs-at">read ' + e(c.observed_at.slice(11, 19)) + ' UTC</span>');
+    html = html.replace(HOME_MARKERS.observedAt, '<span id="obs-at">' + (hasObservation ? 'Observed ' + e(c.observed_at.slice(11, 19)) + '\u00a0UTC' : unknownObservationTime ? 'Observation time not reported' : 'No observation time') + '</span>');
+    // The operator's validator can be among the stand-ins; this is a possibility disclosure, never an identity claim.
+    // This describes the displayed reading, including an old snapshot, without claiming it is current.
+    var witnessMode = c.witnesses && c.witnesses.mode;
+    if (witnessMode === "seed_and_validators" || witnessMode === "validators_only") {
+      html = html.replace(HOME_MARKERS.witnessRule, '<p class="seeds-cap" id="ctx-witness-rule"><a href="/methodology#witnesses">How validators stand in</a></p>');
+    }
+    if (typeof c.observed_at === "string" && c.observed_at.length > 0 && c.data_quality_reason !== "no_observation" && (witnessMode === "seed_and_validators" || witnessMode === "validators_only")) {
+      html = html.replace(HOME_MARKERS.fallbackDisclosure, '<p class="fallback-disclosure" id="fallback-disclosure">' + e(standInLine(c, NETWORK.open)) + '</p>');
+    }
+    // /organism publishes the count, not the record dates. No-JS readers get that count and the complete Timeline.
+    // The browser may add dated record links only after reading /incidents on its separate clock.
+    if (Number.isInteger(c.active_public_conditions) && c.active_public_conditions > 0) {
+      var conditionCount = c.active_public_conditions;
+      html = html.replace(HOME_MARKERS.openingConditions, '<p class="opening-conditions" id="opening-conditions">' + conditionCount + ' condition record' + (conditionCount === 1 ? '' : 's') + ' reported open in this ' + (stale || !hasObservation ? 'snapshot' : 'reading') + '. <a href="/timeline">Timeline</a>.</p>');
+    }
     if (typeof c.api_version === "string") html = html.replace(HOME_MARKERS.apiVersion, '<span id="api-v">' + e(c.api_version) + '</span>');
     var readingAg = (c.agreement && c.agreement.state) || "unknown";
     var subs = {
@@ -443,11 +501,20 @@ function renderHomepageNoJs(html) {
     }
     var ag = (c.agreement && c.agreement.state) || "unknown";
     html = html.replace(HOME_MARKERS.agreement, '<span class="ind" id="ag-ind" data-tone="' + homeTone("agreement", ag) + '"></span><span id="ag-state">' + e(ag) + '</span>');
-    html = fillLiveNoJs(html, c.observed_at);
+    if (hasObservation) html = fillLiveNoJs(html, c.observed_at);
+    else if (unknownObservationTime) {
+      html = html.replace(LIVE_PENDING_TEXT, '<span id="live-text">AGE UNKNOWN</span>')
+        .replace(LIVE_PENDING_LABEL, 'aria-label="The public observation time is invalid; its age is unknown."')
+        .replace(/(<a\b[^>]*\bid="live"[^>]*\bdata-state=")pending(")/, '$1unknown$2');
+    } else {
+      html = html.replace(LIVE_PENDING_TEXT, '<span id="live-text">not observed</span>')
+        .replace(LIVE_PENDING_LABEL, 'aria-label="not observed: no public observation has completed yet"');
+    }
     var vline = validatorsNoJsLine();
     if (vline) html = html.replace(HOME_MARKERS.validators, '<p class="note" id="vw-line">' + e(vline) + '</p>');
     // W1-2: when the page was served, and that it does not refresh without its script (the script's first tick replaces it).
     html = html.replace(HOME_MARKERS.countdown, '<span id="countdown">served ' + new Date().toISOString().slice(11, 19) + ' UTC · not refreshing</span>');
+    html = homeLockNoJs(html, c, hv);
     return markScriptOnly(html);
   } catch (err) {
     return html;
@@ -496,18 +563,21 @@ var KIT_ASSETS = {};
 [SITE_CSS, SITE_JS, SITE_FAVICON, FONT_SANS, FONT_MONO, FONT_LICENSE, ART_AVIF, ART_WEBP, ART_JPG, SHARE_CARD_ASSET, TOUCH_ICON].forEach(function(a) { if (a) KIT_ASSETS[a.path] = a; });
 // W2: the homepage's head carries one marker for its icon, description, canonical URL and share tags.
 var HOME_META_MARKER = "<!--dno:meta-->";
-HOMEPAGE_HTML = HOMEPAGE_HTML.replace(HOME_META_MARKER, (SITE_FAVICON ? '<link rel="icon" type="image/png" sizes="64x64" href="' + SITE_FAVICON.path + '">' : '') + pageMeta("/", META_ASSETS));
+function homeMeta(html, route) { return html.replace(HOME_META_MARKER, (SITE_FAVICON ? '<link rel="icon" type="image/png" sizes="64x64" href="' + SITE_FAVICON.path + '">' : '') + networkText(pageMeta(route, META_ASSETS), NETWORK)); }
+HOMEPAGE_HTML = homeMeta(HOMEPAGE_HTML, "/");
+READING_HTML = homeMeta(READING_HTML, "/reading");
 // The header: five links, the same, in the same order, as the homepage header (src/public-api-v11.test.mjs H22).
 var SITE_NAV = [
   ["/", "home", "Reading"],
-  ["/sources", "sources", "Sources"],
+  ["/timeline", "timeline", "Timeline"],
   ["/methodology", "methodology", "Methodology"],
-  ["/reference", "reference", "Explore"],
+  ["/about-demos", "about-demos", "About Demos"],
   ["/docs", "docs", "Developers"]
 ];
 // Every public page, for the Menu fold-out and the footer: no page is reachable only by its URL (NAV-REACH).
 var SITE_PAGES = [
   ["/", "home", "Live reading", "read"],
+  ["/reading", "reading", "Full reading", "read"],
   ["/sources", "sources", "Sources", "read"],
   ["/methodology", "methodology", "Methodology", "read"],
   ["/criteria", "criteria", "Criteria", "read"],
@@ -528,7 +598,7 @@ function siteHead(route) {
     + (SITE_FAVICON ? '<link rel="icon" type="image/png" sizes="64x64" href="' + SITE_FAVICON.path + '">' : '')
     + (FONT_SANS ? '<link rel="preload" href="' + FONT_SANS.path + '" as="font" type="font/woff2" crossorigin>' : '')
     + (SITE_CSS ? '<link rel="stylesheet" href="' + SITE_CSS.path + '">' : '')
-    + (route ? pageMeta(route, META_ASSETS) : '');
+    + (route ? networkText(pageMeta(route, META_ASSETS), NETWORK) : '');
 }
 function siteHeader(active) {
   var links = siteNavLinks(active);
@@ -552,7 +622,7 @@ function siteFooter(active) {
     + '<p class="foot-line"><span>Demos Network Oracle</span><a href="https://demos.sh">demos.sh</a></p>'
     + '<p class="fine">DNO informs context; it does not advise, predict, score, certify, or decide action.</p>'
     + '<p class="fine">Built by XM33 · not an official Demos product.</p>'
-    + '<p class="fine">DNO does not validate. XM33 runs a validator on the public Demos testnet. In the public reading it counts like any other validator, and only if it publishes an address on chain.</p>'
+    + networkText('<p class="fine">DNO does not validate. XM33 runs a validator on the public Demos testnet. In the public reading it counts like any other validator, and only if it publishes an address on chain.</p>', NETWORK)
     + '</div></footer>'
     + (SITE_JS ? '<script src="' + SITE_JS.path + '" defer></script>' : '');
 }
@@ -561,27 +631,27 @@ function applySiteKit(html, route) {
   return String(html).replace("<!--dno:head-->", siteHead(route)).replace(/<!--dno:header:[a-z-]+-->/, siteHeader(name)).replace("<!--dno:footer-->", siteFooter(name));
 }
 var SOURCES_HTML = "";
-try { SOURCES_HTML = applySiteKit(readFileSync("sources.html", "utf8"), "/sources"); } catch(e) { SOURCES_HTML = "<html><body><h1>Sources page not found</h1></body></html>"; }
+try { SOURCES_HTML = applySiteKit(networkPage(readFileSync("sources.html", "utf8"), "sources.html", NETWORK), "/sources"); } catch(e) { SOURCES_HTML = "<html><body><h1>Sources page not found</h1></body></html>"; }
 
 var AGENT_GUIDE_HTML = "";
-try { AGENT_GUIDE_HTML = applySiteKit(readFileSync("agent-guide.html", "utf8"), "/agent"); } catch(e) { AGENT_GUIDE_HTML = "<html><body><h1>Agent guide not found</h1></body></html>"; }
+try { AGENT_GUIDE_HTML = applySiteKit(networkPage(readFileSync("agent-guide.html", "utf8"), "agent-guide.html", NETWORK), "/agent"); } catch(e) { AGENT_GUIDE_HTML = "<html><body><h1>Agent guide not found</h1></body></html>"; }
 var METHODOLOGY_HTML = "";
-try { METHODOLOGY_HTML = applySiteKit(readFileSync("methodology.html", "utf8"), "/methodology"); } catch(e) { METHODOLOGY_HTML = "<html><body><h1>Methodology page not found</h1></body></html>"; }
+try { METHODOLOGY_HTML = applySiteKit(networkPage(readFileSync("methodology.html", "utf8"), "methodology.html", NETWORK), "/methodology"); } catch(e) { METHODOLOGY_HTML = "<html><body><h1>Methodology page not found</h1></body></html>"; }
 
 var CRITERIA_HTML = "";
-try { CRITERIA_HTML = applySiteKit(readFileSync("criteria.html", "utf8"), "/criteria"); } catch(e) { CRITERIA_HTML = "<html><body><h1>Criteria page not found</h1></body></html>"; }
+try { CRITERIA_HTML = applySiteKit(networkPage(readFileSync("criteria.html", "utf8"), "criteria.html", NETWORK), "/criteria"); } catch(e) { CRITERIA_HTML = "<html><body><h1>Criteria page not found</h1></body></html>"; }
 
 var CRITERIA_JSON = "";
 try { CRITERIA_JSON = readFileSync("criteria.json", "utf8"); } catch(e) { CRITERIA_JSON = "{\"error\":\"criteria.json not found\"}"; }
 
 var ABOUT_DEMOS_HTML = "";
-try { ABOUT_DEMOS_HTML = applySiteKit(readFileSync("about-demos.html", "utf8"), "/about-demos"); } catch(e) { ABOUT_DEMOS_HTML = "<html><body><h1>About Demos page not found</h1></body></html>"; }
+try { ABOUT_DEMOS_HTML = applySiteKit(networkPage(readFileSync("about-demos.html", "utf8"), "about-demos.html", NETWORK), "/about-demos"); } catch(e) { ABOUT_DEMOS_HTML = "<html><body><h1>About Demos page not found</h1></body></html>"; }
 
 var COMMERCE_HTML = "";
-try { COMMERCE_HTML = applySiteKit(readFileSync("commerce.html", "utf8"), "/commerce"); } catch(e) { COMMERCE_HTML = "<html><body><h1>Commerce page not found</h1></body></html>"; }
+try { COMMERCE_HTML = applySiteKit(networkPage(readFileSync("commerce.html", "utf8"), "commerce.html", NETWORK), "/commerce"); } catch(e) { COMMERCE_HTML = "<html><body><h1>Commerce page not found</h1></body></html>"; }
 
 var COMMERCE_METHODOLOGY_HTML = "";
-try { COMMERCE_METHODOLOGY_HTML = applySiteKit(readFileSync("commerce-methodology.html", "utf8"), "/commerce/methodology"); } catch(e) { COMMERCE_METHODOLOGY_HTML = "<html><body><h1>Commerce methodology not found</h1></body></html>"; }
+try { COMMERCE_METHODOLOGY_HTML = applySiteKit(networkPage(readFileSync("commerce-methodology.html", "utf8"), "commerce-methodology.html", NETWORK), "/commerce/methodology"); } catch(e) { COMMERCE_METHODOLOGY_HTML = "<html><body><h1>Commerce methodology not found</h1></body></html>"; }
 
 // The old canonical header (a 3-dot SVG copied from commerce.html) is gone: every page uses siteHeader().
 
@@ -635,8 +705,11 @@ function buildPublicCommerceObservation() {
   }
 }
 
-if (!MNEMONIC) {
-  // Public observation does not need a wallet. Without one the agent runs as a public observer only.
+// Public observation does not need a wallet. Without one, and on every network but the testnet, the agent runs as a public
+// observer only. The fleet cycle reads testnet nodes and testnet RPCs: beside mainnet its results would stand in /metrics and
+// /reference under the wrong network's name, and its alerts would be about nodes DNO is not reading.
+const PUBLIC_ONLY = NETWORK.open || !MNEMONIC;
+if (!MNEMONIC && !NETWORK.open) {
   logError("DEMOS_MNEMONIC is not set: public observation and the HTTP API run; wallet, fleet cycle and publishing are off.");
 }
 
@@ -685,6 +758,8 @@ const PUBLIC_NODES = {
     joined_at: "2026-04-14"
   },
 };
+// Another network brings its own seeds (networks.mjs); the testnet's are then not read at all.
+if (NETWORK.open) { Object.keys(PUBLIC_NODES).forEach(function(n) { delete PUBLIC_NODES[n]; }); Object.assign(PUBLIC_NODES, NETWORK.seeds); }
 var PUBLIC_NODE_IDENTITIES = {};
 for (var _pn in PUBLIC_NODES) { PUBLIC_NODE_IDENTITIES[String(PUBLIC_NODES[_pn].identity).toLowerCase()] = _pn; }
 
@@ -1111,7 +1186,7 @@ function getValidatorGrowth() {
     }
 
     // Pass 2: retained catalog rows. Reported fields come from the latest crawl only; an identity not listed
-    // this round carries no online flag and no height, just first seen and last listed.
+    // this round is not said to be online and has no height, just first seen and last listed.
     for (var vi = 0; vi < discRows.length; vi++) {
       var row = discRows[vi];
       var pub = catalogPublicRow(row, now);
@@ -1160,7 +1235,7 @@ function getValidatorGrowth() {
 // Public catalog (GET /catalog): retained identities, sanitized, with what peerlists reported this round.
 function getPublicCatalog() {
   var out = { scope: "retained_catalog", crawl: { completed_at: catalogLatest.completedAt ? new Date(catalogLatest.completedAt).toISOString() : null, public_peerlists_read: catalogLatest.peerlistsRead, listed_this_cycle: catalogLatest.listedCount }, notes: [
-    "Peer-listed identities from the public seeds. Not dialed. Not the on-chain validators table. Not a census of the public Demos testnet.",
+    networkText("Peer-listed identities from the public seeds. Not dialed. Not the on-chain validators table. Not a census of the public Demos testnet.", NETWORK),
     "An identity is kept after two public peerlists have listed it; first_seen is the first of those listings DNO counted. The count is kept in memory, so a restart starts it again. One peerlist brings at most " + CATALOG_MAX_NEW_PER_PEERLIST + " new identities into the count per crawl.",
     "Reported fields are what the listing peerlists reported in the latest crawl. DNO does not dial these identities."
   ], rows: [] };
@@ -1318,14 +1393,18 @@ function computeCanonicalState() {
 // ============================================================================
 
 function escapeHtmlTL(t) { return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+// Published incident identifiers are INC- plus digits (historical identifiers can be zero-padded).
+// Do not turn arbitrary record text into an HTML id or a link target.
+function timelineRecordAnchor(id) { return typeof id === "string" && /^INC-[0-9]+$/.test(id) ? "record-" + id : null; }
 function renderTimelinePage() {
-  var events = [];
+  var events = [], recordsRead = false;
   try {
     var rows = sharedDb.query("SELECT id,status,severity,started_at,resolved_at,duration_seconds,description,affected_nodes FROM incidents WHERE started_at >= ? ORDER BY started_at DESC LIMIT 5000").all(INCIDENT_RECONCILIATION_START_AT); // LIMIT: pagination can come later if volume grows
     for (var i = 0; i < rows.length; i++) {
       if (isFleetIncident_24h(rows[i])) continue;
       events.push({ d: rows[i].started_at, kind: "incident", r: rows[i] });
     }
+    recordsRead = true;
   } catch (e) { log("  [timeline] query error: " + e.message); }
   for (var j = 0; j < TIMELINE_RELEASE_EVENTS.length; j++) {
     events.push({ d: TIMELINE_RELEASE_EVENTS[j].date + "T12:00:00.000Z", kind: TIMELINE_RELEASE_EVENTS[j].type, text: TIMELINE_RELEASE_EVENTS[j].text });
@@ -1334,8 +1413,10 @@ function renderTimelinePage() {
     if (apiFirstStarts[rel.api]) events.push({ d: new Date(apiFirstStarts[rel.api]).toISOString(), kind: rel.type, text: rel.text });
   });
   events.sort(function(a,b){ return a.d < b.d ? 1 : -1; });
-  var items = "";
+  // Open records first, then one group per month. "Open" follows the stored active status; a release never is.
+  var openItems = "", openCount = 0, months = [], MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
   for (var k = 0; k < events.length; k++) {
+    var items = "", isOpen = events[k].kind === "incident" && events[k].r.status === "active";
     var ev = events[k], day = String(ev.d).slice(0,10);
     if (ev.kind === "incident") {
       var r = ev.r, sev = escapeHtmlTL(r.severity || "info");
@@ -1348,26 +1429,51 @@ function renderTimelinePage() {
       var affectedTL = null; try { affectedTL = JSON.parse(r.affected_nodes); } catch (eTL) { affectedTL = null; }
       var isCond = isPublicConditionMarker({ affectedNodes: affectedTL });
       // A condition record's tag says "condition record", not its severity; its dot stays plain, so no colour says what the tag does not.
-      items += '<div class="tl-item' + (isCond ? '' : ' sev-' + sev) + '"><div class="tl-date">' + day + '</div><div class="tl-body"><span class="tl-tag">' + (isCond ? "condition record" : sev) + '</span><span class="tl-tag">' + state + (dur ? " · " + dur : "") + '</span><div class="tl-text">Observed: ' + escapeHtmlTL(r.description || r.id) + '</div><div class="tl-meta">' + escapeHtmlTL(r.id) + ' · opened ' + escapeHtmlTL(String(r.started_at).slice(0,16).replace("T"," ")) + ' UTC' + (r.resolved_at ? ' · resolved ' + escapeHtmlTL(String(r.resolved_at).slice(0,16).replace("T"," ")) + ' UTC' : '') + '</div>'
+      var recordAnchor = timelineRecordAnchor(r.id);
+      items += '<div class="tl-item' + (isCond ? '' : ' sev-' + sev) + '"' + (recordAnchor ? ' id="' + recordAnchor + '" tabindex="-1"' : '') + '><div class="tl-date">' + day + '</div><div class="tl-body"><span class="tl-tag">' + (isCond ? "condition record" : sev) + '</span><span class="tl-tag">' + state + (dur ? " · " + dur : "") + '</span><div class="tl-text">Observed: ' + escapeHtmlTL(r.description || r.id) + '</div><div class="tl-meta">' + escapeHtmlTL(r.id) + ' · opened ' + escapeHtmlTL(String(r.started_at).slice(0,16).replace("T"," ")) + ' UTC' + (r.resolved_at ? ' · resolved ' + escapeHtmlTL(String(r.resolved_at).slice(0,16).replace("T"," ")) + ' UTC' : '') + '</div>'
         + (function() { var note = incidentNote(r.id, r.started_at); return note ? '<div class="tl-meta tl-note">Note' + (note.added ? ' added ' + escapeHtmlTL(note.added) : '') + ': ' + escapeHtmlTL(note.text) + '</div>' : ''; })()
         + '</div></div>';
     } else {
       items += '<div class="tl-item sev-release"><div class="tl-date">' + day + '</div><div class="tl-body"><span class="tl-tag">' + escapeHtmlTL(ev.kind) + '</span><div class="tl-text">' + escapeHtmlTL(ev.text) + '</div></div></div>';
     }
+    if (isOpen) { openItems += items; openCount++; continue; }
+    var month = day.slice(0, 7), group = months[months.length - 1];
+    if (!group || group.month !== month) { group = { month: month, html: "", records: 0, releases: 0 }; months.push(group); }
+    group.html += items;
+    if (ev.kind === "incident") group.records++; else group.releases++;
   }
-  if (!items) items = '<div class="tl-item"><div class="tl-body"><div class="tl-text">No public-scope events recorded yet. Public incident generation began 2026-06-11.</div></div></div>';
+  // A failed read is never shown as zero open records.
+  var readAt = new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  var openLine = !recordsRead ? 'The records could not be read just now. This says nothing about the network.'
+    : openCount === 0 ? 'No open records in this page’s history.' : openCount === 1 ? '1 record is reported open in this page’s history.' : openCount + ' records are reported open in this page’s history.';
+  var history = months.map(function(g, n) {
+    var parts = [];
+    if (g.records) parts.push(g.records + (g.records === 1 ? " record" : " records"));
+    if (g.releases) parts.push(g.releases + (g.releases === 1 ? " release or method change" : " releases or method changes"));
+    return '<details class="tl-month"' + (n === 0 ? ' open' : '') + '><summary><span>' + MONTHS[Number(g.month.slice(5, 7)) - 1] + ' ' + g.month.slice(0, 4) + '</span><span class="tl-count">' + parts.join(" · ") + '</span></summary><div class="tl">' + g.html + '</div></details>';
+  }).join("");
+  if (!history) history = '<p>No closed records or releases to show yet. Public incident generation began 2026-06-11.</p>';
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Timeline · Demos Network Oracle</title>' + siteHead("/timeline")
     + '<style>.tl{max-width:52rem}.tl-item{position:relative;display:grid;grid-template-columns:6.5rem minmax(0,1fr);gap:16px;padding:0 0 24px 22px;border-left:1px solid var(--line);margin-left:5px}'
     + '.tl-item::before{content:"";position:absolute;left:-5px;top:6px;width:9px;height:9px;background:var(--metal-0);border:1px solid var(--metal-0)}'
     + '.sev-warning::before{background:var(--elevated-risk);border-color:var(--elevated-risk)}.sev-critical::before{background:var(--degraded);border-color:var(--degraded)}.sev-release::before{background:var(--bg);border-color:var(--metal-1)}'
     + '.tl-date{font:400 .8125rem/1.6 var(--mono);color:var(--mute)}.tl-body{min-width:0}.tl-tag{display:inline-block;font:400 .75rem/1.4 var(--mono);color:var(--mute);border:1px solid var(--line);border-radius:var(--radius);padding:1px 6px;margin:0 6px 6px 0}'
     + '.tl-text{color:var(--ink);line-height:1.5}.tl-meta{font-size:.8125rem;color:var(--mute);margin-top:4px}'
+    + '.tl-open{margin-top:14px;font-size:1.375rem;line-height:1.3;color:var(--ink)}.tl-wrap h2{font-size:1.375rem;font-weight:400;margin:0 0 18px}.tl-wrap section+section{margin-top:36px}'
+    + '.tl-month{border-top:1px solid var(--line)}.tl-month>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;min-height:44px;padding:12px 0;cursor:pointer;color:var(--ink)}.tl-month>summary::before{content:"+";width:1ch;font-family:var(--mono);color:var(--metal-1)}.tl-month[open]>summary::before{content:"\\2212"}.tl-month>summary::-webkit-details-marker{display:none}.tl-count{font-size:.8125rem;color:var(--mute)}.tl-month .tl{padding-top:8px}.tl-about{max-width:52rem;color:var(--metal-1)}.tl-about p{margin:0 0 10px}'
     + '.tl-wrap{padding-block:40px 72px}@media(max-width:719px){.tl-item{grid-template-columns:minmax(0,1fr);gap:2px}}</style></head><body>'
     + siteHeader("timeline")
     + '<main id="main"><header class="doc-head"><div class="wrap"><div><p class="doc-kicker">Records and releases</p><h1>Observation timeline</h1>'
-    + '<p class="doc-lede">Public-scope incidents and condition records from the Oracle’s own record (since the 2026-04-23 incident reconciliation boundary), with Oracle release events, which are maintained in its code.</p>'
-    + '<div class="doc-intro"><p>Public incident generation began 2026-06-11; the first observability incident is backdated to the provable start of its condition within retained observations, and the condition may have started earlier. Observability incidents record limits of the Oracle’s own visibility; they are not network-failure claims. Raw data: <a href="/incidents">/incidents</a>.</p></div>'
-    + '</div></div></header><div class="wrap tl-wrap"><div class="tl">' + items + '</div></div></main>'
+    + '<p class="tl-open">' + openLine + '</p>'
+    + '<p class="doc-lede">DNO records its observations and changes to its reading. Record dates do not establish when a network problem began or ended.</p>'
+    + '<div class="doc-intro"><p>As served ' + readAt + '. This page does not refresh. Counts cover the public history shown here; older records may not appear.</p></div>'
+    + '</div></div></header><div class="wrap tl-wrap">'
+    + (openItems ? '<section aria-labelledby="tl-open-h"><h2 id="tl-open-h">Open now</h2><div class="tl">' + openItems + '</div></section>' : '')
+    + '<section aria-labelledby="tl-hist-h"><h2 id="tl-hist-h">Earlier records and releases</h2>' + history + '</section>'
+    + '<section class="tl-about" aria-labelledby="tl-about-h"><h2 id="tl-about-h">About these records</h2>'
+    + '<p>Public-scope incidents and condition records from the Oracle’s own record (since the 2026-04-23 incident reconciliation boundary), with Oracle release events, which are maintained in its code.</p>'
+    + '<p>Public incident generation began 2026-06-11; the first observability incident is backdated to the provable start of its condition within retained observations, and the condition may have started earlier. Observability incidents record limits of the Oracle’s own visibility; they are not network-failure claims. Raw data: <a href="/incidents">/incidents</a>.</p>'
+    + '</section></div></main>'
     + siteFooter("timeline") + '</body></html>';
 }
 function isFleetIncident_24h(inc) {
@@ -1682,10 +1788,10 @@ function recordObservationHistory() {
 function generateSignals(data, stalenessSeconds) {
   var signals = [];
   if (!data || !data.nodeReports) {
+    // No fleet data: the public signals below are read from the public seeds and do not wait for it.
     signals.push({ type: "no_data", severity: "warning", nodes: [], value: null, message: "No fleet data available yet" });
-    return signals;
   }
-  var nodes = data.nodeReports;
+  var nodes = data && data.nodeReports ? data.nodeReports : [];
   var total = nodes.length;
   // Signal filters must respect nodeReports tri-state fields:
   // true = observed-good, false = observed-bad, null/undefined = unknown.
@@ -2353,10 +2459,10 @@ async function probePublicNodes() {
     // readSeedInfo (seed-read.mjs) makes the read and reads the answer: the runtime's fetch (the Demos SDK replaces the
     // global one), the body cap, redirects refused, the request stopped when the read ends; a seed's height is its own
     // peerlist entry. The pre-restart check calls the same function. It never throws.
-    var r = await readSeedInfo(node, { timeoutMs: 5000, maxBytes: INFO_BODY_MAX_BYTES });
+    var r = await (OPEN_READS ? OPEN_READS.readSeed : readSeedInfo)(node, { timeoutMs: 5000, maxBytes: INFO_BODY_MAX_BYTES });
     if (!r.ok) {
       log("  PublicNode " + name + ": FAIL " + r.error);
-      return Object.assign(base, { ok: false, error: r.error });
+      return Object.assign(base, { ok: false, error: r.error }, r.wrongChain ? { wrongChain: true } : {});
     }
     // The peerlist counts as the answering node's peerlist for the two-peerlist rule (one node answering two URLs is one).
     catalogIngestPeerlist(r.answeredId || ("seed:" + name), r.peerlist);
@@ -2431,6 +2537,7 @@ async function publicObservationCycle() {
   // Fewer than two seeds gave their own height: the validator candidates are read in this same round, so their
   // heights are as old as the seeds'. The seeds, the witnesses and the observation time change together: one
   // observation, one ETag.
+  standInBlocks = new Map();
   var roundWitnesses = await readRoundWitnesses(publicNodeResults);
   latestPublicNodes = publicNodeResults;
   latestWitnesses = roundWitnesses;
@@ -2438,6 +2545,7 @@ async function publicObservationCycle() {
   // Block identity: this round's seeds only, from the round's evidence. Published on /health; enters nothing below.
   latestBlockIdentity = compareBlockIdentity(publicNodeResults, roundSeedHashes, lastPublicObservedAt);
   blockIdentityTracker.record(latestBlockIdentity, lastPublicObservedAt);
+  latestFallbackIdentity = OPEN_READS && roundWitnesses ? compareFallbackIdentity(publicNodeResults, roundSeedHashes, roundWitnesses.rows, standInBlocks, lastPublicObservedAt) : null;
   // The catalog is not part of the reading: if it fails, the clock, the history row and the condition records still run.
   try { catalogFinishCrawl(publicNodeResults, lastPublicObservedAt); }
   catch (eCat) { logError("[catalog] the crawl could not be finished: " + (eCat && eCat.message ? eCat.message : String(eCat))); }
@@ -2450,6 +2558,7 @@ async function publicObservationCycle() {
 function startPublicObservationLoop() {
   async function tick() {
     var started = Date.now();
+    rotateLogIfNeeded();   // here, not in the fleet cycle: this loop runs with and without a wallet
     try { await publicObservationCycle(); }
     catch (err) { logError("[public] observation round failed: " + (err && err.message ? err.message : String(err))); }
     setTimeout(tick, Math.max(1000, MONITOR_INTERVAL_MS - (Date.now() - started)));
@@ -2475,12 +2584,32 @@ var validatorFirstAgreed = null;
 // The configured seed keys, to count how many validators that answered as themselves are Path A seeds (an overlap count).
 const SEED_KEYS = new Set(Object.keys(PUBLIC_NODES).map(function(n) { return keyOf(PUBLIC_NODES[n].identity); }).filter(Boolean));
 var latestValidatorRound = null;
+// GET /series: the counts and readings behind the homepage graphs (public-series.mjs), kept under the network's label.
+var publicSeries = null;
+var lastBlockSlot = null;
+function recordValidatorSeries(round) {
+  if (!publicSeries || !round) return;
+  var now = Date.now(), list = publicOnChainValidators(round, now, validatorPublishConfig()), watch = publicValidatorWatch(round, now, validatorPublishConfig());
+  if (!publicSeries.recordValidators({ observedAt: round.listAt, active: listShown(list) ? list.active : null, watchAt: round.roundAt, asListed: watch.state === "observed" ? watch.answered_as_listed : null }))
+    logError("[series] this round's validator count could not be recorded");
+  // The block the list was checked with: one is kept for each time slot of the record.
+  if (round.block && Math.floor(round.block.at / SERIES_SLOT_MS) !== lastBlockSlot && publicSeries.recordBlock(round.block)) lastBlockSlot = Math.floor(round.block.at / SERIES_SLOT_MS);
+}
 // Validators that can stand in for a seed that gave no height (witnesses.mjs). The candidates are kept by evidence,
 // one counted round of the watch at a time, and stored. latestWitnesses is one public round's reads of them, set together with
 // latestPublicNodes and the observation time, or null when none were read: two seeds gave their own height, there is
 // no candidate, or the dials are off (VALIDATOR_WATCH_DIALS=0 stops these reads too).
+// On mainnet no two seeds give the list, so who is kept there follows a stricter rule with three clocks (witnesses.mjs), and
+// the row is stored under the network's context. How many are needed for a reading is the same on every network (status-rule.mjs).
 var witnessCandidates = null;
 let latestWitnesses = null;
+// Which block each validator read in this round named, for fallback_block_identity alone: the reading never sees it.
+var standInBlocks = new Map(), latestFallbackIdentity = null;
+async function readStandIn(node, opts) {
+  var r = await OPEN_READS.readSeed(node, opts);
+  if (r.ok && r.identityMatch === true && r.block_hash) standInBlocks.set(keyOf(node.identity), r.block_hash);
+  return r;
+}
 async function readRoundWitnesses(publicNodeResults) {
   if (!VALIDATOR_WATCH_DIALS || !witnessCandidates) return null;
   if (publicNodeResults.filter(function(n) { return ownHeight(n) !== null; }).length >= 2) return null;
@@ -2488,7 +2617,7 @@ async function readRoundWitnesses(publicNodeResults) {
   // A configured seed's key is never read as a witness, also when the candidates were kept before that seed was configured.
   var candidates = kept.candidates.filter(function(c) { return !SEED_KEYS.has(c.key); });
   if (!candidates.length) return null;
-  var reads = await readWitnesses(candidates, { resolveOrigin: VALIDATOR_ORIGIN_RESOLVER, maxBytes: INFO_BODY_MAX_BYTES });
+  var reads = await readWitnesses(candidates, { resolveOrigin: VALIDATOR_ORIGIN_RESOLVER, maxBytes: INFO_BODY_MAX_BYTES, readSeed: OPEN_READS ? readStandIn : undefined });
   // A read that ended in an internal error is a fault in DNO's own read, not an answer of a validator: "no validator
   // answered as listed" would be untrue of it. No validator is counted in such a round; the reading is the seeds' alone.
   var faults = reads.filter(function(r) { return r.error === "internal error"; }).length;
@@ -2496,21 +2625,21 @@ async function readRoundWitnesses(publicNodeResults) {
     logError("[witnesses] " + faults + " of " + reads.length + " validator reads ended in an internal error (a fault in DNO's own read): no validator is counted in this round");
     return null;
   }
-  var snap = witnessSnapshot(reads, kept.agreedAt);
+  var snap = witnessSnapshot(reads, OPEN_READS ? null : kept.agreedAt, poolClocks(candidates));   // no agreed list on mainnet, so no time of one
   log("  Witnesses: " + snap.read + " validator" + (snap.read === 1 ? "" : "s") + " read, " + snap.rows.length + " answered as listed with a height");
   return snap;
 }
 // The round's witness reads as the status rule takes them (assess in status-rule.mjs), or null.
 function witnessInput() {
   var w = latestWitnesses;
-  return w ? { read: w.read, heights: w.rows.map(function(r) { return r.height; }), listAgreedAt: w.listAgreedAt ? new Date(w.listAgreedAt).toISOString() : null } : null;
+  return w ? { read: w.read, heights: w.rows.map(function(r) { return r.height; }), listAgreedAt: w.listAgreedAt ? new Date(w.listAgreedAt).toISOString() : null, pool: w.pool } : null;
 }
 function validatorPublishConfig() {
   return { seedsConfigured: Object.keys(PUBLIC_NODES).length, intervalMs: VALIDATOR_WATCH_INTERVAL_MS, windowMs: VALIDATOR_WATCH_WINDOW_MS, dials: VALIDATOR_WATCH_DIALS };
 }
 // The seeds' median from the latest public observation, by the rule status uses: the own heights of answering seeds,
 // at least two of them, from an observation at most 300 s old (the data-quality bound). null otherwise (heights are then
-// not compared).
+// not compared). It gives the watch's counts; on mainnet nobody joins or renews by it (the round's own cohort, validator-watch.mjs).
 function seedMedianReference() {
   if (!lastPublicObservedAt || Date.now() - lastPublicObservedAt > 300000) return null;
   var hs = (latestPublicNodes || []).map(ownHeight).filter(function(h) { return h !== null; }).sort(function(a, b) { return a - b; });
@@ -2520,19 +2649,20 @@ async function validatorWatchRound() {
   // A seed whose latest /info named another key is not asked: its answers would be another node's (the alias case).
   var seeds = Object.keys(PUBLIC_NODES).map(function(name) {
     var live = (latestPublicNodes || []).find(function(n) { return n.name === name; });
-    return { name: name, url: PUBLIC_NODES[name].url, exclude: live && live.ok && live.identityMatch === false ? "its last /info answered with another key" : null };
+    return { name: name, url: PUBLIC_NODES[name].url, exclude: live && live.ok && live.identityMatch === false ? "its last /info answered with another key" : live && live.wrongChain ? "it answers for another chain" : null };
   });
   // The kept candidates are dialed first: the lookup budget and the origin cap are not spent on other rows before them.
   var kept = witnessCandidates ? witnessCandidates.load(Date.now()).candidates : [];
   latestValidatorRound = await runValidatorRound({ seeds: seeds, resolveOrigin: VALIDATOR_ORIGIN_RESOLVER, reference: seedMedianReference,
     history: validatorHistory, growth: validatorFirstAgreed, seedKeys: SEED_KEYS, first: new Set(kept.map(function(c) { return c.key; })), rotate: validatorRoundNumber++,
-    dials: VALIDATOR_WATCH_DIALS, intervalMs: VALIDATOR_WATCH_INTERVAL_MS, windowMs: VALIDATOR_WATCH_WINDOW_MS });
+    dials: VALIDATOR_WATCH_DIALS, intervalMs: VALIDATOR_WATCH_INTERVAL_MS, windowMs: VALIDATOR_WATCH_WINDOW_MS,
+    pool: OPEN_READS ? kept.filter(function(c) { return !SEED_KEYS.has(c.key); }) : undefined, readList: OPEN_READS ? OPEN_READS.readList : undefined, dial: OPEN_READS ? OPEN_READS.dial : undefined });
   log("  " + roundLogLine(latestValidatorRound));
   // A read that ended in an internal error is DNO's own fault: it goes to the error log, with those words.
   var roundFaults = latestValidatorRound.faults ? latestValidatorRound.faults.list + latestValidatorRound.faults.dials : 0;
   if (roundFaults > 0) logError("[validators] " + roundFaults + " read" + (roundFaults === 1 ? "" : "s") + " of this round ended in an internal error (a fault in DNO's own read)");
-  // A counted round (an agreed list and a known seed median) renews the witness candidates by what it showed
-  // (nextCandidates); any other round, or one without the first-agreed record, leaves them as they are.
+  // A counted round (a list the seeds agree on, or one that fits their block, and a known seed median) renews the witness candidates by what it showed
+  // (nextCandidates), on mainnet only when two seeds gave their own height in that round itself; any other round, or one without the first-agreed record, leaves them as they are.
   var next = witnessCandidates ? nextCandidates(kept, latestValidatorRound.witnessFacts) : null;
   if (next && !witnessCandidates.save(next, latestValidatorRound.listAt))
     logError("[validators] the witness candidates could not be written to the store; they are kept in memory");
@@ -2541,17 +2671,38 @@ function startValidatorWatchLoop() {
   if (!validatorFirstAgreed) validatorFirstAgreed = createFirstAgreedStore(sharedDb || null);
   async function tick() {
     var started = Date.now();
-    try { await validatorWatchRound(); }
+    try { await validatorWatchRound(); recordValidatorSeries(latestValidatorRound); }
     catch (err) { logError("[validators] round failed: " + (err && err.message ? err.message : String(err))); }
     setTimeout(tick, Math.max(1000, VALIDATOR_WATCH_INTERVAL_MS - (Date.now() - started)));
   }
   // The first round waits for the first public observation, which gives the seeds' median.
   setTimeout(tick, Math.min(10000, VALIDATOR_WATCH_INTERVAL_MS));
 }
+// The validators each block names go back to the first block (open-reads.mjs): the samples not in the store yet are read once
+// after a start and then every hour, one block every two seconds, from the same public seeds. Only where blocks can be read openly.
+function startBlockBackfill() {
+  if (!OPEN_READS || !publicSeries) return;
+  var seeds = Object.keys(PUBLIC_NODES).map(function(name) { return { name: name, url: PUBLIC_NODES[name].url }; });
+  async function run() {
+    var next = 60000;
+    try {
+      var head = latestValidatorRound && latestValidatorRound.block ? latestValidatorRound.block.height : null;
+      if (head !== null) {
+        var done = await backfillBlocks({ store: { has: publicSeries.hasBlock, add: publicSeries.recordBlock }, head: head, pauseMs: 2000,
+          readBlock: function(h) { return OPEN_READS.readBlock(h, seeds, { resolveOrigin: VALIDATOR_ORIGIN_RESOLVER, timeoutMs: 5000, maxBytes: INFO_BODY_MAX_BYTES }); } });
+        if (done.read || done.missed) log("[series] old blocks: " + done.read + " read, " + done.missed + " not returned alike by two seeds");
+        next = 3600000;
+      }
+    } catch (e) { logError("[series] old blocks could not be read: " + (e && e.message ? e.message : String(e))); next = 3600000; }
+    setTimeout(run, next);
+  }
+  setTimeout(run, 30000);
+}
 // One sentence for readers without JavaScript. null keeps the page's own text.
 function validatorsNoJsLine() {
   var cfg = validatorPublishConfig(), now = Date.now();
-  return validatorsSentence(publicOnChainValidators(latestValidatorRound, now, cfg), publicValidatorWatch(latestValidatorRound, now, cfg), RULE.witnessMax);
+  var watch = publicValidatorWatch(latestValidatorRound, now, cfg);
+  return validatorsSentence(publicOnChainValidators(latestValidatorRound, now, cfg), watch, RULE.witnessMax) || keptLine({ validator_watch: watch }) || null;
 }
 
 // Rejects when an SDK call does not settle in time; the underlying call is left to finish on its own.
@@ -3070,7 +3221,7 @@ function catalogIngestPeerlist(sourceName, peerlist) {
     if (!cur) { catalogCrawl.listed[identity] = { sources: [sourceName], rep: rep }; continue; }
     if (cur.sources.indexOf(sourceName) === -1) cur.sources.push(sourceName);
     // Several peerlists can describe the same identity: height and sync status come from the report with the
-    // highest height; the online flag is set when any listing peerlist reports it online. (The peerlist's
+    // highest height; it counts as reported online when any listing peerlist reports it so. (The peerlist's
     // readiness flag is stored but not published: what it means has not been confirmed on a real /info.)
     var anyOnline = cur.rep.online || rep.online;
     if (rep.block !== null && (cur.rep.block === null || rep.block > cur.rep.block)) cur.rep = rep;
@@ -3465,11 +3616,12 @@ function buildPublicMetrics(snapshot, now, staleBound) {
   // (computeCanonicalState: more than PUBLIC_STALE_AFTER_SECONDS whole seconds). Each route calls this once, before
   // it builds its body, and sends that result with the 200: time only moves forward, so the stale ETag is only ever
   // sent with a stale body.
-  // Last-Modified is the observation time.
+  // Last-Modified is the observation time. The tag holds the network context: a body about one chain never answers 304 for
+  // another, whatever its observation time.
   function observationValidators(route) {
     var staleS = getStaleness().stalenessSeconds;
     var stale = staleS !== null && staleS > PUBLIC_STALE_AFTER_SECONDS;
-    var tag = 'W/"' + route + "-" + (lastPublicObservedAt || 0) + "-" + cycleCount + (stale ? "-stale" : "") + (route === "health" && latestValidatorRound ? "-v" + latestValidatorRound.roundAt : "") + '"';
+    var tag = 'W/"' + route + "-" + PUBLIC_CONTEXT + "-" + (lastPublicObservedAt || 0) + "-" + cycleCount + (stale ? "-stale" : "") + (route === "health" && latestValidatorRound ? "-v" + latestValidatorRound.roundAt : "") + '"';
     return { etag: tag, lastModified: lastPublicObservedAt ? new Date(lastPublicObservedAt).toUTCString() : null };
   }
   function notModified(req, res, v, headers) {
@@ -3527,6 +3679,7 @@ function buildPublicMetrics(snapshot, now, staleBound) {
       var healthSignals = generateSignals(latestHealthData, staleness.stalenessSeconds);
       var publicSignals = toPublicSignals(healthSignals); // public-surface projection (privacy control)
       var payload = {
+        context: PUBLIC_CONTEXT,
         status: canonical.status,
         trend: canonical.trend,
         risk: canonical.risk,
@@ -3581,6 +3734,7 @@ function buildPublicMetrics(snapshot, now, staleBound) {
         validator_watch: publicValidatorWatch(latestValidatorRound, Date.now(), validatorPublishConfig()),
         block_identity: publicBlockIdentity(Date.now()),
       };
+      if (OPEN_READS) payload.fallback_block_identity = latestFallbackIdentity;   // null: no validator was read in a seed's place
       var healthHdrs = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=5", "Access-Control-Allow-Origin": "*" };
       healthHdrs["ETag"] = healthV.etag;
       if (healthV.lastModified) healthHdrs["Last-Modified"] = healthV.lastModified;
@@ -3593,7 +3747,7 @@ function buildPublicMetrics(snapshot, now, staleBound) {
       res.writeHead(200, peerHdrs);
       var publicDiscovered = {};
       for (var _pid in discoveredPeers) { publicDiscovered[truncId(_pid)] = toPublicPeer(_pid, discoveredPeers[_pid]); }
-      res.end(JSON.stringify({ scope: "public_sanitized", listed: "latest public crawl", crawl: { completed_at: catalogLatest.completedAt ? new Date(catalogLatest.completedAt).toISOString() : null, public_peerlists_read: catalogLatest.peerlistsRead }, discovered: publicDiscovered, lastCycleAt: staleness.lastCycleAt, stalenessSeconds: staleness.stalenessSeconds, privacy: { connection_exposed: false, full_identity_exposed: false } }, null, 2));
+      res.end(JSON.stringify({ context: PUBLIC_CONTEXT, scope: "public_sanitized", listed: "latest public crawl", crawl: { completed_at: catalogLatest.completedAt ? new Date(catalogLatest.completedAt).toISOString() : null, public_peerlists_read: catalogLatest.peerlistsRead }, discovered: publicDiscovered, lastCycleAt: staleness.lastCycleAt, stalenessSeconds: staleness.stalenessSeconds, privacy: { connection_exposed: false, full_identity_exposed: false } }, null, 2));
     } else if (reqPath === "/catalog") {
       // Retained catalog, sanitized. Optional ?q= filters by the end of the display name or by the published
       // characters of a truncated key (0xabcd…1234); ?listed=now|not by whether the latest crawl listed the row.
@@ -3605,6 +3759,7 @@ function buildPublicMetrics(snapshot, now, staleBound) {
       if (catV.lastModified) catHdrs["Last-Modified"] = catV.lastModified;
       if (notModified(req, res, catV, catHdrs)) return;
       var cat = getPublicCatalog();
+      cat.context = PUBLIC_CONTEXT;
       if (listedParam) { cat.rows = cat.rows.filter(function(r) { return listedParam === "now" ? r.listed_this_cycle : !r.listed_this_cycle; }); cat.listed = listedParam; }
       var q = (reqQuery.get("q") || "").trim().toLowerCase().replace(/^discovered-/, "");
       if (q) {
@@ -3620,11 +3775,25 @@ function buildPublicMetrics(snapshot, now, staleBound) {
       }
       res.writeHead(200, catHdrs);
       res.end(JSON.stringify(cat, null, 2));
+    } else if (reqPath === "/series") {
+      // The record behind the homepage graphs: bucketed counts, heights and times (public-series.mjs). Nothing here enters status.
+      var seriesWindow = reqQuery.get("window") || "24h";
+      if (!Object.prototype.hasOwnProperty.call(SERIES_WINDOWS, seriesWindow)) { res.writeHead(400); res.end(JSON.stringify({ error: "window must be 24h, 7d, 30d or 1y" })); return; }
+      var seriesBody = publicSeries ? publicSeries.read(seriesWindow, Date.now(), { intervalMs: MONITOR_INTERVAL_MS, seedNames: Object.keys(PUBLIC_NODES), heightsSince: OWN_HEIGHT_SINCE }) : { error: "the record is not open yet" };
+      var seriesHdrs = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": seriesBody.error ? "no-store" : "public, max-age=30", "Access-Control-Allow-Origin": "*" };
+      // The body can come from the record's own cache: its age goes with it, so a reader never takes an older body for a new one.
+      if (!seriesBody.error) seriesHdrs["Age"] = String(Math.max(0, Math.floor((Date.now() - Date.parse(seriesBody.to)) / 1000)));
+      res.writeHead(seriesBody.error ? 503 : 200, seriesHdrs);
+      res.end(JSON.stringify(Object.assign({ context: PUBLIC_CONTEXT }, seriesBody)));
+    } else if (reqPath === "/series/schema") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" });
+      res.end(SERIES_SCHEMA);
     } else if (reqPath === "/catalog/lookup") {
       // Exact check of a full key against retained identities; answers yes/no and the sanitized row only. For a valid key
       // it also says where that key stands on the agreed validators list (on_chain): that key only, never another.
       var lkKey = (reqQuery.get("key") || "").trim();
       var lk = lookupCatalogKey(lkKey);
+      lk.context = PUBLIC_CONTEXT;
       lk.on_chain = lk.valid_key ? listedStatus(latestValidatorRound, lkKey, Date.now(), validatorPublishConfig()) : null;
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
       res.end(JSON.stringify(lk, null, 2));
@@ -3683,11 +3852,11 @@ function buildPublicMetrics(snapshot, now, staleBound) {
         incResults = incResults.slice(0, incLimit);
         var activeCount = incScope === "public" ? getPublicActiveIncidentIds().length : incScope === "fleet" ? Object.keys(activeIncidents).length - getPublicActiveIncidentIds().length : Object.keys(activeIncidents).length;
         res.writeHead(200);
-        res.end(JSON.stringify({ scope: incScope, total: matched, returned: incResults.length, active: activeCount, active_public_conditions: countActivePublicConditions(), incidents: incResults }, null, 2));
+        res.end(JSON.stringify({ context: PUBLIC_CONTEXT, scope: incScope, total: matched, returned: incResults.length, active: activeCount, active_public_conditions: countActivePublicConditions(), incidents: incResults }, null, 2));
       } catch(incErr) {
         logError("[incidents] query failed: " + incErr.message);
         res.writeHead(500);
-        res.end(JSON.stringify({ scope: incScope, total: 0, active: 0, incidents: [], error: "incidents unavailable" }, null, 2));
+        res.end(JSON.stringify({ context: PUBLIC_CONTEXT, scope: incScope, total: 0, active: 0, incidents: [], error: "incidents unavailable" }, null, 2));
       }
     } else if (reqPath === "/federate" || reqPath === "/metrics") {
       var publicMetricsText = buildPublicMetrics(latestPublicRpcObservations, Date.now(), STALE_BOUND);
@@ -3732,7 +3901,9 @@ function buildPublicMetrics(snapshot, now, staleBound) {
         // additive in 1.2: what the reading rests on (counts and one time; never a key, an address or a height), and
         // the standstill limit status uses
         witnesses: canonical.witnesses,
-        height_standstill_after_seconds: canonical.height_standstill_after_seconds
+        height_standstill_after_seconds: canonical.height_standstill_after_seconds,
+        // which network and chain this body is about
+        context: PUBLIC_CONTEXT
       };
       var orgHdrs = { "Content-Type": "application/json", "Cache-Control": "public, max-age=5", "Access-Control-Allow-Origin": "*", "ETag": orgV.etag };
       if (orgV.lastModified) orgHdrs["Last-Modified"] = orgV.lastModified;
@@ -3764,6 +3935,9 @@ function buildPublicMetrics(snapshot, now, staleBound) {
     } else if (reqPath === "/") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=5", "Access-Control-Allow-Origin": "*", "Link": "</organism>; rel=\"alternate\"; type=\"application/json\", </organism/schema>; rel=\"describedby\"" });
       res.end(renderHomepageNoJs(HOMEPAGE_HTML));
+    } else if (reqPath === "/reading") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=5", "Access-Control-Allow-Origin": "*", "Link": "</organism>; rel=\"alternate\"; type=\"application/json\", </organism/schema>; rel=\"describedby\"" });
+      res.end(renderHomepageNoJs(READING_HTML));
     } else if (reqPath === "/home") {
       res.writeHead(301, { "Location": "/" });
       res.end();
@@ -3934,7 +4108,7 @@ function buildPublicMetrics(snapshot, now, staleBound) {
       } catch(e) { discoveredList = []; }
       h += '<section class="ref-sec" id="peer-listed">';
       h += '<h2>Peer-listed identities</h2>';
-      h += '<p class="ref-note">Peer-listed identities from the public seeds. Not dialed. Not the on-chain validators table. Not a census of the public Demos testnet. Kept after two public peerlists have listed them; what is shown is what those peerlists reported, not a probe.</p>';
+      h += networkText('<p class="ref-note">Peer-listed identities from the public seeds. Not dialed. Not the on-chain validators table. Not a census of the public Demos testnet. Kept after two public peerlists have listed them; what is shown is what those peerlists reported, not a probe.</p>', NETWORK);
       if (discoveredList.length === 0) {
         h += '<p class="ref-empty">None in this set.</p>';
       } else {
@@ -3942,7 +4116,7 @@ function buildPublicMetrics(snapshot, now, staleBound) {
         for (var dvi = 0; dvi < discoveredList.length; dvi++) {
           var dv = discoveredList[dvi];
           var dvListed = dv.listed_this_cycle !== false;
-          var dvStatusText = !dvListed ? "not listed in the latest crawl" : dv.online === true ? "online flag set" : "online flag not set";
+          var dvStatusText = !dvListed ? "not listed in the latest crawl" : dv.online === true ? "peerlist presence flag set" : "peerlist presence flag not set";
           h += '<tr>';
           h += '<td data-label="Identity">' + esc(truncId(dv.identity)) + '</td>';
           h += '<td data-label="peer-reported">' + dvStatusText + '</td>';
@@ -4019,7 +4193,7 @@ function buildPublicMetrics(snapshot, now, staleBound) {
       var sentinelData = { status: "unknown", last_check: null };
       if (internal) sentinelData.alerts_24h = null;
       try {
-        var dedup = JSON.parse(readFileSync(sentinelStatePath(LOG_DIR), "utf8"));
+        var dedup = JSON.parse(readFileSync(sentinelStatePath(LOG_ROOT), "utf8"));
         var sNow = Date.now();
         var recentKeys = Object.keys(dedup).filter(function(k) { return k.charAt(0) !== "_" && typeof dedup[k] === "number" && sNow - dedup[k] < 86400000; });
         // "ok" only when the sentinel completed a check in the last 15 minutes (it polls every 5); otherwise unknown.
@@ -4084,6 +4258,8 @@ function buildPublicMetrics(snapshot, now, staleBound) {
   // handler could answer public requests. Refuse that configuration instead of failing open.
   if (INTERNAL_PORT && INTERNAL_PORT === HEALTH_PORT) {
     logError("  INTERNAL_PORT equals HEALTH_PORT (" + HEALTH_PORT + "): the internal listener is not started. Fleet routes are not served.");
+  } else if (INTERNAL_PORT && NETWORK.open) {
+    log("  Internal API: not started on " + NETWORK.label + ". Its routes are about the testnet fleet, which is not watched there.");
   } else if (INTERNAL_PORT) {
     var internalServer = createServer(safeHandle(true));
     internalServer.listen(INTERNAL_PORT, "127.0.0.1", function() { log("  Internal API (fleet routes) listening on 127.0.0.1:" + INTERNAL_PORT); });
@@ -4224,7 +4400,7 @@ async function main() {
   log("  Primary probe: " + LOCAL_INFO_URL);
   log("  Prometheus: " + PROMETHEUS_URL);
   log("  Demos RPC: " + RPC_URL);
-  log("  Telegram: " + (TELEGRAM_BOT_TOKEN ? "ENABLED" : "DISABLED"));
+  log("  Telegram: " + (NETWORK.open ? "not used on " + NETWORK.label : TELEGRAM_BOT_TOKEN ? "ENABLED" : "DISABLED"));
   log("  Features: anomaly detection, validator discovery, honest-uncertainty assessment");
   if (DNO_ADMIN_TOKEN && DNO_ADMIN_TOKEN.length < MIN_ADMIN_TOKEN_LENGTH) log("  Admin routes: DISABLED (DNO_ADMIN_TOKEN shorter than " + MIN_ADMIN_TOKEN_LENGTH + " characters)");
   else log("  Admin routes: " + (DNO_ADMIN_TOKEN ? "token set (send it in the X-DNO-Admin-Token header)" : "DISABLED (DNO_ADMIN_TOKEN not set)"));
@@ -4313,7 +4489,7 @@ async function main() {
   sharedDb.run(`CREATE INDEX IF NOT EXISTS idx_fxd_last_seen ON fixnet_validator_discoveries(last_seen)`);
   // v7.3: idempotent migration for databases created before last_latency_ms existed
   try { sharedDb.run("ALTER TABLE fixnet_validator_discoveries ADD COLUMN last_latency_ms INTEGER"); } catch(e) { /* column exists */ }
-  // DNO's own probe result, kept apart from the anchor-reported online flag: 1 answered, 0 failed, NULL not probed.
+  // DNO's own probe result, kept apart from what the anchor reports about it: 1 answered, 0 failed, NULL not probed.
   try { sharedDb.run("ALTER TABLE fixnet_validator_discoveries ADD COLUMN probe_ok INTEGER"); } catch(e) { /* column exists */ }
 
   // Stage 3a: idempotent schema additions for per-peer stability tracking
@@ -4449,15 +4625,23 @@ async function main() {
 
   // The witness candidates kept by the last counted validator round, before the first public round: a restart while
   // seeds are not answering then still has a reading, and opens no visibility record of its own making.
-  witnessCandidates = createCandidateStore(sharedDb);
+  witnessCandidates = createCandidateStore(sharedDb, OPEN_READS ? PUBLIC_CONTEXT : null);
   log("  Witness candidates kept: " + (witnessCandidates.readable ? witnessCandidates.load(Date.now()).candidates.length : "not readable (none is read until a validator round has counted)"));
   try { apiFirstStarts = loadApiFirstStart(sharedDb, Date.now()); }
   catch (eApi) { logError("  [timeline] the first start of API " + API_VERSION + " was not kept: " + eApi.message); }
 
   // Public observation starts now, before and independent of the wallet.
+  publicSeries = createPublicSeries(sharedDb, NETWORK.label, Date.now(), NETWORK.open ? NETWORK : null);
   startPublicObservationLoop();
   startValidatorWatchLoop();
-  if (!MNEMONIC) { log("  Wallet: not configured. Running as a public observer only."); return; }
+  startBlockBackfill();
+  if (PUBLIC_ONLY) {
+    log(NETWORK.open ? "  Network " + NETWORK.label + ": running as a public observer only. No wallet is connected, no fleet cycle runs, nothing is posted."
+      : "  Wallet: not configured. Running as a public observer only.");
+    await checkLatestVersion();   // GET /version is public and needs no wallet
+    setInterval(checkLatestVersion, 10 * 60 * 1000);
+    return;
+  }
 
   var demos = new Demos();
   // The wallet is needed for balance checks, DAHR and publishing only. A failed or stalled connection is
@@ -4515,9 +4699,6 @@ async function main() {
 
       // FIX BUG 7: Record cycle timestamp
       lastCycleAt = Date.now();
-
-      // FIX BUG 9: Rotate log if needed at start of each cycle
-      rotateLogIfNeeded();
 
       // Reconnect to primary RPC if on fallback
       if (activeRpcUrl !== RPC_URL) {
@@ -4969,7 +5150,8 @@ async function main() {
 }
 
 async function pollTelegram() {
-  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
+  // The bot's commands are about the testnet fleet, which is not watched on mainnet: there DNO does not ask Telegram for any.
+  if (NETWORK.open || !TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
   var offset = 0;
   var NL = "\n";
   log("Telegram bot polling started...");

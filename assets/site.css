@@ -6,11 +6,11 @@
 @font-face { font-family: "Geist"; src: url("/assets/geist-206f01ed.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/assets/geist-mono-55419aa0.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 :root {
-  --bg: #03060b;
-  --bg-2: #050a14;
-  --surface: #070c17;
-  --elevated: #0b1322;
-  --line: #1c2740;
+  --bg: #080A0F;
+  --bg-2: #0B0E15;
+  --surface: #0F131A;
+  --elevated: #141A24;
+  --line: #222B3A;
   --metal-0: #8A8A8A;
   --metal-1: #C8C8C8;
   --metal-2: #E8E8E8;
@@ -23,8 +23,8 @@
   --live: #00DAFF; /* telemetry / LIVE-dot only, never a brand fill */
   /* Decoration only (V7): never a tone, never on a value, a lamp or a bar. ΔE > 20 from every tone and from --live. */
   --navy-line: #223249;
-  --violet: #8B5CF6;
-  --violet-2: #C08BFF;
+  --violet: #7C3AED;
+  --violet-2: #A78BFA;
   --ice: #8FB8FF;
   --ice-2: #3E7BFA;
 
@@ -151,17 +151,17 @@ a.live:hover { color: var(--ink); border-color: var(--metal-1); }
 /* ---------- Document pages ---------- */
 /* Title band: the homepage's artwork cropped to its horizon and faded from the left. Decoration only: it depicts no network,
    no location and no connection, and nothing on the page refers to it. The files are the homepage's, named by content hash. */
-.doc-head { position: relative; isolation: isolate; overflow: hidden; padding-block: 64px 52px; border-bottom: 1px solid var(--navy-line); background: #01040a; }
+.doc-head { position: relative; isolation: isolate; overflow: hidden; padding-block: 32px 28px; border-bottom: 1px solid var(--navy-line); background: #01040a; }
 .doc-head::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 360px; z-index: -1; pointer-events: none; background-repeat: no-repeat; background-size: cover; background-position: 70% 78%;
   background-image: linear-gradient(180deg, transparent 55%, #01040a 100%), linear-gradient(90deg, #010307 0%, rgba(1, 3, 7, .97) 30%, rgba(1, 3, 7, .82) 50%, rgba(1, 3, 7, .35) 78%, rgba(1, 3, 7, .2) 100%),
     image-set(url("/assets/dno-planet-608a8e2e.avif") type("image/avif"), url("/assets/dno-planet-fd1608ca.webp") type("image/webp"), url("/assets/dno-planet-3ea6a6b6.jpg") type("image/jpeg")); }
 .doc-head .wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px 48px; align-items: end; }
-.doc-kicker { display: flex; align-items: center; gap: 18px; margin-bottom: 20px; font: 500 0.75rem/1.4 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--metal-1); }
+.doc-kicker { display: flex; align-items: center; gap: 18px; margin-bottom: 12px; font: 500 0.75rem/1.4 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--metal-1); }
 .doc-kicker::before { content: ""; flex: none; width: 44px; height: 1px; background: var(--metal-1); }
 .doc-kicker a { color: var(--metal-1); }
-.doc-head h1 { font-size: clamp(2.375rem, 5vw, 3.75rem); line-height: 1.04; font-weight: 300; letter-spacing: -0.03em; padding-bottom: 0.04em;
+.doc-head h1 { font-size: clamp(2.125rem, 4vw, 2.875rem); line-height: 1.04; font-weight: 300; letter-spacing: -0.03em; padding-bottom: 0.04em;
   background-image: linear-gradient(180deg, #f8f9fa 0%, #d1d4d8 59%, #a0a6ae 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.doc-lede { margin-top: 20px; font-size: 1.125rem; line-height: 1.55; color: #bac9d9; max-width: 46rem; }
+.doc-lede { margin-top: 12px; font-size: 1.0625rem; line-height: 1.55; color: #bac9d9; max-width: 46rem; }
 .doc-facts { display: grid; gap: 6px; padding: 14px 18px; border: 1px solid var(--navy-line); border-radius: 10px; background: rgba(5, 10, 20, .72); font: 400 0.8125rem/1.5 var(--mono); color: var(--mute); }
 .doc-facts b { font-weight: 500; color: var(--metal-1); }
 
@@ -284,11 +284,11 @@ a.live:hover { color: var(--ink); border-color: var(--metal-1); }
   .prose { max-width: none; }
 }
 @media (max-width: 719px) {
-  .doc-head { padding-block: 40px 32px; }
+  .doc-head { padding-block: 24px 20px; }
   .doc-head::before { height: 300px; opacity: .55; }   /* on a phone the text spans the artwork: keep it a hint */
   .doc-head .wrap { grid-template-columns: minmax(0, 1fr); }
-  .doc-head h1 { font-size: 2.25rem; }
-  .doc-lede { font-size: 1.0625rem; }
+  .doc-head h1 { font-size: 2rem; }
+  .doc-lede { font-size: 1rem; }
   .compare { grid-template-columns: minmax(0, 1fr); }
   .compare > div + div { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); }
   .kv { grid-template-columns: minmax(0, 1fr); }
@@ -306,7 +306,7 @@ a.live:hover { color: var(--ink); border-color: var(--metal-1); }
   .tbl.stack code { white-space: normal; }
 }
 /* A page's slogan under its name (D7: the name is the h1). */
-.doc-tagline { margin-top: 10px; font-size: clamp(1.25rem, 2vw, 1.5rem); line-height: 1.3; font-weight: 300; letter-spacing: -0.01em; color: var(--metal-1); }
+.doc-tagline { margin-top: 6px; font-size: clamp(1.125rem, 1.6vw, 1.25rem); line-height: 1.3; font-weight: 300; letter-spacing: -0.01em; color: var(--metal-1); }
 /* Orientation sections (S2): full width under the title band; the page's full text follows unchanged.
    Every rule is scoped under .orient or .decision: the homepage has a .branch figure of its own (it does not load this
    file, but a later page might share a class name). */

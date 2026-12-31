@@ -121,4 +121,23 @@
     btns.forEach(function (b) { b.addEventListener('click', function () { apply(b.getAttribute('data-filter')); }); });
     apply('all');
   });
+  // Reveal retained detail before following a public-document fragment, including Timeline months.
+  var revealDetailHash = function () {
+    var id; try { id = decodeURIComponent(location.hash.slice(1)); } catch (_) { return; }
+    var target = id && document.getElementById(id); if (!target) return;
+    for (var detail = target.closest('details'); detail; detail = detail.parentElement && detail.parentElement.closest('details')) detail.open = true;
+    target.scrollIntoView();
+  };
+  window.addEventListener('hashchange', revealDetailHash);
+  if (location.hash) revealDetailHash();
+  var detailPrintState = null;
+  window.addEventListener('beforeprint', function () {
+    if (detailPrintState !== null) return;
+    detailPrintState = Array.from(document.querySelectorAll('details:not([open])'));
+    detailPrintState.forEach(function (detail) { detail.open = true; });
+  });
+  window.addEventListener('afterprint', function () {
+    if (detailPrintState) detailPrintState.forEach(function (detail) { detail.open = false; });
+    detailPrintState = null;
+  });
 })();

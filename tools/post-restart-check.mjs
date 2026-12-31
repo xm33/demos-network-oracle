@@ -100,14 +100,17 @@ export function healthVerdict(h, now) {
   const st = h && h.status;
   if (problems.length === 0 && wit && mode === "insufficient") problems.push("data quality is sufficient, and the agent says the reading rests on nothing (insufficient)");
   if (problems.length === 0 && (typeof st !== "string" || st === "unknown")) problems.push(`the status is ${typeof st === "string" ? st : "not reported"} beside a reading`);
-  const listAgreed = !!oc && oc.state === "agreed";
+  // On mainnet the list has one source, the team's gateway: gateway_reported is then the state a healthy agent shows.
+  const listReported = !!oc && oc.state === "gateway_reported";
+  const listAgreed = !!oc && oc.state === "agreed" || listReported;
   const listExpected = nodes.filter((n) => n && n.ok && n.identityMatch !== false).length >= 2;
   const listLine = !oc ? "  validators list: not reported by this server"
+    : listReported ? `  validators list: reported by the gateway, one source · ${oc.active} ACTIVE`
     : listAgreed ? `  validators list: agreed by ${oc.seeds_agreed} of ${oc.seeds_configured} seeds · ${oc.active} ACTIVE` : `  validators list: ${oc.state}${oc.reason ? ` (${oc.reason})` : ""}`;
   lines.push(listLine);
   // pending: no read of the validator list has completed since the agent started (the first one takes about a minute).
   const listPending = !!oc && oc.state === "pending";
-  return { older, reading: !older && problems.length === 0, mode, counted: n, ownHeights: s.ownHeights, problems, listAgreed, listExpected, listPending, listLine: listLine.trim(), lines, observedAt: Number.isFinite(observedAt) ? observedAt : null };
+  return { older, reading: !older && problems.length === 0, mode, counted: n, ownHeights: s.ownHeights, problems, listAgreed, listReported, listExpected, listPending, listLine: listLine.trim(), lines, observedAt: Number.isFinite(observedAt) ? observedAt : null };
 }
 // What "AGENT IS READING" says the status comes from.
 export function readingWords(v) {
@@ -181,7 +184,7 @@ export async function run(args, io = {}) {
     log(`AGENT IS READING WITHOUT A SEED after ${waited} s: ${readingWords(last)}. This check cannot tell seeds that are down from a fault in DNO's own seed read (the failure of 1 Oct was one). Run tools/pre-restart-check.mjs: where it says a seed gave no answer for a timeout, a failed connection or an internal error, and that seed answers another client from this host, DNO's read is at fault: roll back. Otherwise this is the outage the validators stand in for.`);
     return 8;
   }
-  if (last.listAgreed) { log(`AGENT IS READING: ${readingWords(last)}. The validator list is agreed.`); return 0; }
+  if (last.listAgreed) { log(`AGENT IS READING: ${readingWords(last)}. The validator list is ${last.listReported ? "reported by the gateway, one source" : "agreed"}.`); return 0; }
   if (!last.listExpected) { log(`AGENT IS READING: ${readingWords(last)}. No validator list is agreed while fewer than two seeds are asked for it; the agent keeps a witness candidate for 24 h after its last answer.`); return 0; }
   log(`AGENT IS READING: ${readingWords(last)}.`);
   if (last.listPending) {

@@ -1,0 +1,344 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://demos-oracle.com/series/schema",
+  "title": "DNO GET /series",
+  "description": "The record behind the homepage graphs. Additive only within series_version 1.x. null, or an absent named/block/block_at, means not read; it is never 0. No value here enters status.",
+  "type": "object",
+  "required": [
+    "series_version",
+    "network",
+    "chain",
+    "window",
+    "bucket_seconds",
+    "from",
+    "to",
+    "reading",
+    "validators",
+    "note"
+  ],
+  "properties": {
+    "context": {
+      "type": "string",
+      "pattern": "^demos-(testnet|mainnet:[0-9]+:[0-9a-f]{16})$",
+      "description": "The network this body is about and, where its genesis is pinned, its chain: demos-testnet, or demos-mainnet:<chain id>:<first 16 characters of the genesis hash>. The same value on every feed DNO's homepage reads, and part of the ETags. Bodies with different values are about different chains and must not be joined."
+    },
+    "series_version": {
+      "type": "string",
+      "pattern": "^1\\."
+    },
+    "network": {
+      "enum": [
+        "demos-testnet",
+        "demos-mainnet"
+      ]
+    },
+    "chain": {
+      "description": "The chain the record belongs to, where its genesis is pinned; null on the testnet.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "chain_id",
+            "genesis"
+          ],
+          "properties": {
+            "chain_id": {
+              "type": "integer"
+            },
+            "genesis": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
+    },
+    "window": {
+      "enum": [
+        "24h",
+        "7d",
+        "30d",
+        "1y"
+      ],
+      "description": "1y is 364 days."
+    },
+    "bucket_seconds": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "from": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "to": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "reading": {
+      "description": "DNO's own readings; null for 1y.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "buckets",
+            "seeds"
+          ],
+          "properties": {
+            "buckets": {
+              "type": "array",
+              "maxItems": 96,
+              "items": {
+                "type": "object",
+                "required": [
+                  "t",
+                  "rounds",
+                  "expected",
+                  "stable",
+                  "degraded",
+                  "unstable",
+                  "unknown",
+                  "height",
+                  "height_at"
+                ],
+                "properties": {
+                  "t": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "rounds": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expected": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Rounds the current interval would give in this bucket; an estimate, never below rounds."
+                  },
+                  "stable": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "degraded": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unstable": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unknown": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "height": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "height_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                }
+              }
+            },
+            "seeds": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "buckets"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "buckets": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "asked",
+                            "answered",
+                            "ms"
+                          ],
+                          "properties": {
+                            "asked": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "answered": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "ms": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "validators": {
+      "type": "object",
+      "required": [
+        "list_source",
+        "since",
+        "first_block",
+        "points"
+      ],
+      "properties": {
+        "list_source": {
+          "enum": [
+            "two_seeds",
+            "gateway"
+          ],
+          "description": "two_seeds: two public seeds returned the same list. gateway: one source, not checked for completeness."
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "The first list in this record."
+        },
+        "first_block": {
+          "description": "The lowest sampled block and the time in it.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "height",
+                "at"
+              ],
+              "properties": {
+                "height": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          ]
+        },
+        "points": {
+          "type": "array",
+          "maxItems": 96,
+          "items": {
+            "type": "object",
+            "required": [
+              "t",
+              "active",
+              "answered_as_listed",
+              "answered_at",
+              "rounds",
+              "rounds_with_list"
+            ],
+            "properties": {
+              "t": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the list was read; the start of the bucket when none was."
+              },
+              "active": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Rows with status ACTIVE on the list. It does not say who is online."
+              },
+              "answered_as_listed": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Validators that answered DNO as themselves in the watch round that followed."
+              },
+              "answered_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When that watch round ended."
+              },
+              "rounds": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Validator rounds in the part of this bucket that lies inside the window."
+              },
+              "rounds_with_list": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Rounds that gave a list."
+              },
+              "named": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many validators the block's own list records. Not a count of who is online."
+              },
+              "block": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "block_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "dependencies": {
+              "named": [
+                "block",
+                "block_at"
+              ],
+              "block": [
+                "named",
+                "block_at"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "note": {
+      "type": "string"
+    }
+  }
+}

@@ -301,6 +301,11 @@ console.log("\n[" + TAG + "] against a server");
   srv.stop(true);
 }
 
+{
+  const m = healthVerdict(health({ on_chain_validators: { state: "gateway_reported", active: 20, seeds_agreed: null, seeds_configured: 3, listed_by: "gateway" } }), NOW), out = [];
+  const code = await run(["--wait", "0"], { fetch: async () => Response.json(health({ observed_at: iso(Date.now() - 5000), on_chain_validators: { state: "gateway_reported", active: 20, seeds_agreed: null, seeds_configured: 3, listed_by: "gateway" } })), sleep: async () => {}, log: (l) => out.push(l) });
+  check("R4-MAINNET-CONTRACT-DOCS on mainnet a list the gateway reports is the healthy state: exit 0, and it is not called agreed", m.listAgreed && m.listReported && /reported by the gateway, one source · 20 ACTIVE/.test(m.listLine) && code === 0 && /reported by the gateway, one source\.$/.test(out.at(-1)) && !/list is agreed/.test(out.join()), JSON.stringify([m.listLine, code, out.at(-1)]));
+}
 console.log("\n[" + TAG + "] a document that contradicts itself is not a reading");
 {
   const good = healthVerdict(health(), NOW);

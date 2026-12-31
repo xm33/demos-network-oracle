@@ -115,8 +115,8 @@ console.log("\n[" + TAG + "] wiring and isolation in the agent (static)");
   }
   check("A1-IDENTITY the hash is read only from the seed's own entry, only with the height, and only when the answer named the configured identity",
     /if \(block !== null\) \{ heightSource = "self"; if \(identityMatch === true\) blockHash = normalizeBlockHash\(selfEntry\.sync\.block_hash\); \}/.test(SEEDREAD) && !/peerlist\[0\][^\n]*block_hash/.test(SEEDREAD));
-  const home = readFileSync(join(__dir, "..", "homepage.html"), "utf8");
-  check("HOME-A1 the homepage no longer says block hashes are not compared, and points at block_identity", !/block hashes are not\./.test(home) && /<code>block_identity<\/code>, and does not enter this reading/.test(home));
+  const home = readFileSync(join(__dir, "..", "homepage.html"), "utf8") + readFileSync(join(__dir, "..", "reading.html"), "utf8");   // the limits list is on /reading
+  check("HOME-A1 neither the homepage nor /reading says block hashes are not compared, and the limits point at block_identity", !/block hashes are not\./.test(home) && /<code>block_identity<\/code>, and does not enter this reading/.test(home));
   const meth = readFileSync(join(__dir, "..", "methodology.html"), "utf8"), srcs = readFileSync(join(__dir, "..", "sources.html"), "utf8");
   check("METH-A1 the methodology has the block-identity section with the five states, the one-round rule and the reproduction recipe", /<section id="block-identity">/.test(meth) && ["same_block", "different_block", "mixed", "no_shared_height", "insufficient"].every((s) => meth.indexOf("<code>" + s + "</code>") !== -1) && /never across rounds and never from a cache/.test(meth) && /getBlockByNumber/.test(meth));
   const srcRow = (srcs.match(/<tr><td data-label="Layer">Block identity<\/td>[\s\S]*?<\/tr>/) || [""])[0];

@@ -72,6 +72,7 @@ bun tools/organism-contract-test.mjs https://demos-oracle.com
   - `src/validator-watch.mjs`: the on-chain validator list as the seeds report it, and the dials to published addresses
   - `src/public-safety.mjs`: everything that crosses the public boundary, in and out
 - A public observation round runs every 20 seconds, independent of the wallet.
+- `DNO_NETWORK` chooses the network: `demos-testnet` (also when it is not set) or `demos-mainnet`. Each network keeps its own store. On mainnet DNO is a public observer only: it connects no wallet, runs no fleet cycle, starts no internal listener and posts nothing.
 - Automatic paid DAHR requests are disabled in code in this build. Configuration, including `DNO_DAHR_ENABLED=true`, cannot enable them. Ordinary node reads and public observation rounds continue. Re-enabling paid requests requires a separately reviewed code change.
 - Balance checks read the current RPC's `osDenomination.activated` flag each time: `true` means integer OS, `false` means integer DEM. Unknown units, incomplete accounts and RPC changes make the balance unavailable. Raw account reads preserve missing balances instead of treating them as zero; the account public key and nonce must also be present. Fractional or unsafe numeric inputs are unavailable.
 - `/health.attestation.available` is false while paid relay is disabled. Balance checks compare integer OS amounts and show DEM in logs and alerts. The public reading is never posted on chain.

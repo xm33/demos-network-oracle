@@ -223,7 +223,7 @@ floods.forEach((s) => s.close());
 console.log("\n[" + TAG + "] the sources");
 const AGENT = readFileSync(join(__dir, "agent.mjs"), "utf8"), WATCH = readFileSync(join(__dir, "validator-watch.mjs"), "utf8");
 check("R8 agent.mjs makes no capped read of its own: no readJsonCapped, CAPPED_FETCH_OPTIONS or nativeFetch; the seeds through readSeedInfo, two reads through cappedJson",
-  !/readJsonCapped|CAPPED_FETCH_OPTIONS|nativeFetch/.test(AGENT) && (AGENT.match(/await cappedJson\(/g) || []).length === 2 && (AGENT.match(/await readSeedInfo\(/g) || []).length === 1,
+  !/readJsonCapped|CAPPED_FETCH_OPTIONS|nativeFetch/.test(AGENT) && (AGENT.match(/await cappedJson\(/g) || []).length === 2 && (AGENT.match(/await \(OPEN_READS \? OPEN_READS\.readSeed : readSeedInfo\)\(/g) || []).length === 1,
   String((AGENT.match(/await cappedJson\(/g) || []).length));
 const call = AGENT.slice(AGENT.indexOf("latestValidatorRound = await runValidatorRound({"), AGENT.indexOf("});", AGENT.indexOf("latestValidatorRound = await runValidatorRound({")));
 check("R9 the agent passes no fetch to the validator round (its default is the runtime's)", call.length > 0 && !/\bfetch\s*:/.test(call), call.slice(0, 200));
@@ -323,7 +323,7 @@ else {
   const rpc = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() { rpcHits++; return Response.json({ result: 200, response: { block: 1 } }); } });
   try {
     mkdirSync(join(box, "src")); mkdirSync(join(box, "tools"));
-    for (const f of ["tools/pre-restart-check.mjs", "tools/validator-set-probe.mjs", "src/public-safety.mjs", "src/seed-read.mjs", "src/status-rule.mjs", "src/validator-watch.mjs", "src/witnesses.mjs"]) copyFileSync(join(__dir, "..", f), join(box, f));
+    for (const f of ["tools/pre-restart-check.mjs", "tools/validator-set-probe.mjs", "src/public-safety.mjs", "src/seed-read.mjs", "src/status-rule.mjs", "src/validator-watch.mjs", "src/witnesses.mjs", "src/networks.mjs", "src/public-series.mjs"]) copyFileSync(join(__dir, "..", f), join(box, f));
     symlinkSync(join(__dir, "..", "node_modules"), join(box, "node_modules"), "dir");
     writeFileSync(join(box, "src", "agent.mjs"), `const PUBLIC_NODES = {\n  // "seed-off": { url: "http://127.0.0.1:9", identity: "${KEY(7)}" },\n  "seed-a": { url: "${A.url}", identity: "${KEY(9)}" },\n  "seed-b": { url: "${B.url}", identity: "${KEY(8)}" },\n};\n`);
     writeFileSync(join(box, "src", "fleet.config.mjs"), `export const FLEET_CROSS_VALIDATION_RPCS = [{ name: "rpc-name-not-to-print", url: "http://127.0.0.1:${rpc.port}" }];\n`);

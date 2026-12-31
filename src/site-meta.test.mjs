@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { PUBLIC_ORIGIN, SITE_META, SITE_ROUTES, SHARE_CARD, pageMeta, sitemapXml, icoFromPng, wantsHtml, notFoundPage, NOT_FOUND_JSON } from "./site-meta.mjs";
+import { readingPage } from "./reading-page.mjs";
 import { publicLanguageHit } from "./banned-public-language.mjs";
 
 const TAG = "SITE_META";
@@ -27,8 +28,8 @@ const unesc = (s) => String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').re
 console.log("\n[" + TAG + "] the pages");
 // The HTML routes the agent serves, read from its own router: a route answered with text/html is a page.
 const htmlRoutes = [...AGENT.matchAll(/reqPath === "(\/[^"]*)"\) \{\n(?:(?!\n    \} else if)[\s\S])*?"Content-Type": ?"text\/html/g)].map((m) => m[1]).filter((r) => r !== "/fleet.json");   // the internal /fleet page (one branch with /fleet.json) aside
-check("P1 the table names exactly the 11 HTML routes the public router serves (the internal /fleet page aside)",
-  SITE_ROUTES.length === 11 && htmlRoutes.length === 11 && htmlRoutes.every((r) => SITE_ROUTES.includes(r)), JSON.stringify(htmlRoutes));
+check("P1 the table names exactly the 12 HTML routes the public router serves (the internal /fleet page aside)",
+  SITE_ROUTES.length === 12 && htmlRoutes.length === 12 && htmlRoutes.every((r) => SITE_ROUTES.includes(r)), JSON.stringify(htmlRoutes));
 check("P2 the origin is the fixed public one, never a request's Host header", PUBLIC_ORIGIN === "https://demos-oracle.com" && !/req\.headers\[?\.?["']?host/i.test(readFileSync(join(__dir, "site-meta.mjs"), "utf8")));
 const bad = SITE_ROUTES.filter((r) => { const d = SITE_META[r].description; return typeof d !== "string" || d.length < 50 || d.length > 200 || /["<>]/.test(d) || publicLanguageHit(d) || /\s{2}/.test(d); });
 check("P3 every description is 50 to 200 characters, attribute-safe and free of the banned public language", bad.length === 0, bad.join(", "));
@@ -38,7 +39,8 @@ check("P4 the three descriptions that already existed are kept word for word",
   && SITE_META["/about-demos"].description === "What the Demos docs say about validators, per-block shards, node health and DAHR, and which of those DNO can see from outside. Every protocol statement links to its source.");
 // Each title is the page's own <title>: in its file for the static pages, in the agent for the server-built ones.
 const FILES = { "/": "homepage.html", "/sources": "sources.html", "/methodology": "methodology.html", "/criteria": "criteria.html", "/commerce": "commerce.html", "/commerce/methodology": "commerce-methodology.html", "/about-demos": "about-demos.html", "/agent": "agent-guide.html" };
-const titleOf = (r) => FILES[r] ? (readFileSync(join(ROOT, FILES[r]), "utf8").match(/<title>([^<]*)<\/title>/) || [])[1] : (AGENT.includes("<title>" + SITE_META[r].title + "</title>") ? SITE_META[r].title : null);
+// /reading is built from the homepage's file and carries a title of its own.
+const titleOf = (r) => r === "/reading" ? (readingPage(readFileSync(join(ROOT, "homepage.html"), "utf8"), readFileSync(join(ROOT, "reading.html"), "utf8")).match(/<title>([^<]*)<\/title>/) || [])[1] : FILES[r] ? (readFileSync(join(ROOT, FILES[r]), "utf8").match(/<title>([^<]*)<\/title>/) || [])[1] : (AGENT.includes("<title>" + SITE_META[r].title + "</title>") ? SITE_META[r].title : null);
 const titleBad = SITE_ROUTES.filter((r) => titleOf(r) !== SITE_META[r].title);
 check("P5 each og:title is the page's own <title>", titleBad.length === 0, titleBad.map((r) => r + "=" + titleOf(r)).join(", "));
 const noDesc = Object.entries(FILES).filter(([, f]) => /<meta name="description"/.test(readFileSync(join(ROOT, f), "utf8")));
@@ -79,7 +81,7 @@ check("A5 the agent serves both as kit assets under their content hash and point
 
 console.log("\n[" + TAG + "] the sitemap and the icon");
 const sm = sitemapXml(), locs = tags(sm, /<loc>([^<]*)<\/loc>/g);
-check("S1 the sitemap lists the 11 canonical URLs once each, and no date", locs.length === 11 && new Set(locs).size === 11 && SITE_ROUTES.every((r) => locs.includes(PUBLIC_ORIGIN + r)) && !/lastmod|changefreq|priority/.test(sm) && sm.startsWith('<?xml version="1.0" encoding="UTF-8"?>'), locs.join(" "));
+check("S1 the sitemap lists the 12 canonical URLs once each, and no date", locs.length === 12 && new Set(locs).size === 12 && SITE_ROUTES.every((r) => locs.includes(PUBLIC_ORIGIN + r)) && !/lastmod|changefreq|priority/.test(sm) && sm.startsWith('<?xml version="1.0" encoding="UTF-8"?>'), locs.join(" "));
 const png = readFileSync(join(ROOT, "assets", "dno-favicon.png")), ico = icoFromPng(png);
 check("S2 /favicon.ico is one ICO entry wrapping the 64 x 64 favicon PNG byte for byte",
   ico.readUInt16LE(0) === 0 && ico.readUInt16LE(2) === 1 && ico.readUInt16LE(4) === 1 && ico[6] === 64 && ico[7] === 64 && ico.readUInt16LE(10) === 1 && ico.readUInt16LE(12) === 32

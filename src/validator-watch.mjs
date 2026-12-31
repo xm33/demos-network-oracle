@@ -30,6 +30,7 @@
 
 import { isIP } from "node:net";
 import { sanitizeHeight, probeErrorCategory, isInternalError, mapWithConcurrency, cappedJson, parseProbeOrigin, nativeFetch, keyOf, versionOf } from "./public-safety.mjs";
+import { poolClocks, POOL_BASIS } from "./witnesses.mjs";
 export { keyOf };   // the comparison form of a key lives in public-safety.mjs: the seed read uses the same one
 
 export const STATUS_ACTIVE = "2";
@@ -77,9 +78,10 @@ function withTimeout(promise, ms) {
 }
 
 // One nodeCall to a pinned origin. { ok: true, response } or { ok: false, error } (a category, never runtime text).
-async function nodeCall(origin, message, data, o) {
+function nodeCall(origin, message, data, o) { return nodeCallAt(origin + "/", message, data, o); }
+export async function nodeCallAt(url, message, data, o) {
   try {
-    var resp = await readOne(origin + "/", { method: "POST", body: nodeCallBody(message, data), headers: { "Content-Type": "application/json" } }, o);
+    var resp = await readOne(url, { method: "POST", body: nodeCallBody(message, data), headers: { "Content-Type": "application/json" } }, o);
     if (resp.status !== 200) return { ok: false, error: probeErrorCategory(null, resp.status) };
     var body = resp.data;
     if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "invalid response" };
@@ -301,7 +303,7 @@ export async function dialActive(rows, o) {
     byPublished.get(r.url).push(r);
     if (!dialOf.has(origin)) { dialOf.set(origin, dials.length); dials.push(origin); }
   });
-  var answers = await mapWithConcurrency(dials, o.concurrency, function(origin) { return dialInfo(origin, o); });
+  var answers = await mapWithConcurrency(dials, o.concurrency, function(origin) { return (o.dial || dialInfo)(origin, o); });
   var seedKeys = o.seedKeys instanceof Set ? o.seedKeys : new Set(), maxRows = 0;
   order.forEach(function(published, idx) {
     var a = answers[dialOf.get(originOf.get(published))], listed = byPublished.get(published);
@@ -437,25 +439,52 @@ export function createFirstAgreedStore(db, opts) {
 }
 
 // ---- one round ----------------------------------------------------------------------------------------------------
+// What the kept pool answered in one round, as counts that add up to the validators asked.
+function poolAnswers(results, reference, band) {
+  var n = { not_dialed: 0, no_answer: 0, answered_other_key: 0, answered_no_key: 0, answered_as_listed: 0, at_seed_height: reference ? 0 : null, off_seed_height: reference ? 0 : null, height_not_reported: 0, height_not_compared: 0 };
+  results.forEach(function(r) {
+    n[r.outcome]++;
+    if (r.outcome === "answered_as_listed") n[{ at: "at_seed_height", off: "off_seed_height", not_reported: "height_not_reported", not_compared: "height_not_compared" }[heightPlace(r.height, reference, band)]]++;
+  });
+  return n;
+}
+// The seeds' own heights a round read for itself (own: readList's), as the evidence its qualification rests on: when they were read,
+// what each configured seed gave or why it gave none, how many are usable, and their upper median, null under two. Not published.
+function seedCohort(own, from, to) {
+  var hs = own.map(function(s) { return s.height; }).filter(function(h) { return h !== null; }).sort(function(a, b) { return a - b; });
+  return { from: from, to: to, seeds: own, heights: hs.length, height: hs.length >= 2 ? hs[Math.floor(hs.length / 2)] : null };
+}
+
 // o: { seeds: [{name, url, exclude?}], resolveOrigin(url) -> Promise<origin|null>, reference() -> {height, observedAt}|null,
 //      history, growth (the first-agreed record), seedKeys (Set), first (Set of keys to dial first: the kept witness
-//      candidates), rotate (the round's number: the row the dials after them start at; 0 or absent: address order),
+//      candidates), pool (those candidates themselves, on a network whose nodes give no list; absent elsewhere), rotate (the
+//      round's number: the row the dials after them start at; 0 or absent: address order),
 //      now() -> ms, fetch, dials (boolean), and any WATCH_DEFAULTS override }.
+// On a network whose nodes refuse these calls (open-reads.mjs) two reads are replaced: readList(o) -> { list, reads, block, own }
+// and dial(origin, o) -> dialInfo's answer. Such a list may be reported instead of agreed (one source): its rows are counted
+// and dialed, and it gives no first-agreed time. block: the recent block the list was checked with, or null. A row can only become
+// a witness candidate there when that block names it too, and when own (each seed's own height, read in the same round) holds at
+// least two heights. In a round without such a list the kept pool alone is dialed, and what it answered is reported apart (pool
+// below): it is not the list, it counts for no window, and it renews no candidate.
 export async function runValidatorRound(opts) {
   // The runtime's fetch, not the global one: the Demos SDK replaces the global (see nativeFetch in public-safety.mjs).
   var o = Object.assign({}, WATCH_DEFAULTS, { fetch: nativeFetch, now: Date.now, dials: true }, opts);
-  var reads = await Promise.all(o.seeds.map(function(s) { return readSeed(s, o); }));
-  var list = agreeLists(reads);
-  var listAt = o.now();
+  var from = o.now(), given = o.readList ? await o.readList(o) : null;
+  var reads = given ? given.reads : await Promise.all(o.seeds.map(function(s) { return readSeed(s, o); }));
+  var list = given ? given.list : agreeLists(reads);
+  var listAt = o.now(), usable = list.agreed || list.reported === true;
+  var cohort = given && given.own ? seedCohort(given.own, from, listAt) : null;
   if (list.agreed && o.growth) o.growth.record(listAt, list.rows.filter(function(r) { return r.status === STATUS_ACTIVE; }).map(function(r) { return r.key; }));
   var growth = o.growth ? o.growth.summary(listAt) : null;
   // Dialed first: the kept witness candidates (o.first); after them the keys with a record in the window; then the rest.
   var recent = new Set(typeof o.history.okKeys === "function" ? o.history.okKeys() : []);
-  var dialed = list.agreed && o.dials ? await dialActive(list.rows, Object.assign({}, o, { recent: recent })) : null;
+  var dialed = usable && o.dials ? await dialActive(list.rows, Object.assign({}, o, { recent: recent })) : null;
+  var asked = !usable && Array.isArray(o.pool) ? o.pool : null;
+  var pooled = asked && asked.length && o.dials ? await dialActive(asked.map(function(c) { return { key: c.key, status: STATUS_ACTIVE, url: c.url, noUrl: false, urlsDiffer: false }; }), o) : null;
   // Reads that ended in an internal error: a fault in DNO's own read, not an answer of a peer. A dial that ended so
   // makes "no answer" untrue for the rows behind it, so such a round has no outcomes at all: nothing is published of its
   // dials, it does not count for the hour's figure, and it renews no candidate.
-  var faults = { list: reads.filter(function(r) { return r.listError === "internal error"; }).length, dials: dialed ? dialed.faults : 0 };
+  var faults = { list: reads.filter(function(r) { return r.listError === "internal error"; }).length + (cohort ? cohort.seeds.filter(function(s) { return s.error === "internal error"; }).length : 0), dials: dialed ? dialed.faults : 0 };
   var results = dialed && faults.dials === 0 ? dialed.results : null;
   var reference = results ? o.reference() : null;
   var roundAt = o.now();
@@ -491,7 +520,7 @@ export async function runValidatorRound(opts) {
   var every = o.history.summary(roundAt);
   every.window.counted_this_round = isCounted;
   // What this round shows about who can stand in for a seed (witnesses.mjs decides who is kept: nextCandidates). Only a
-  // counted round (an agreed list and a known seed median) says anything: null otherwise, and the kept candidates
+  // counted round (a usable list and a known seed median) says anything: null otherwise, and the kept candidates
   // stand. One entry per ACTIVE row that is not a configured seed's key:
   //   addr: "origin" (a bare http origin at least two agreeing seeds give, in origin), "none" (no address published),
   //         "disputed" (the agreeing seeds give different addresses), "other" (an address DNO does not read);
@@ -499,25 +528,31 @@ export async function runValidatorRound(opts) {
   //   since: when the first agreed list that showed the key ACTIVE was read (null: not known); rounds: counted rounds in
   //          the window in which it was confirmed.
   // seniority: false when the first-agreed record is unavailable; no order can then be given, and nothing is renewed.
-  var witnessFacts = null;
-  if (isCounted) {
+  // A reported list (one source) gives facts with a basis of their own: named says that the block two seeds returned names the
+  // row, memberAt is that block's time, and only a named row can be confirmed (witnesses.mjs). Such facts exist only when at least
+  // two seeds gave their own height in this same round (cohort), and a row is confirmed only within the band of their median too:
+  // reference may be an earlier public observation, so it never stands in for a seed here. Without them the kept ones stay as they are.
+  var witnessFacts = null, block = given ? given.block : null, named = isCounted && !list.agreed && block && cohort && cohort.height !== null ? new Set(block.keys) : null;
+  if (isCounted && (list.agreed || named)) {
     var seedKeys = o.seedKeys instanceof Set ? o.seedKeys : new Set();
-    var okNow = new Set(results.filter(function(r) { return r.place === "at"; }).map(function(r) { return r.key; }));
-    var growthOk = !o.growth || typeof o.growth.available !== "function" || o.growth.available();
-    witnessFacts = { at: roundAt, seniority: growthOk, rows: list.rows.filter(function(r) { return r.status === STATUS_ACTIVE && !seedKeys.has(r.key); }).map(function(r) {
+    var okNow = new Set(results.filter(function(r) { return r.place === "at" && (!named || heightPlace(r.height, cohort, o.bandBlocks) === "at"); }).map(function(r) { return r.key; }));
+    var growthOk = !!named || !o.growth || typeof o.growth.available !== "function" || o.growth.available();
+    witnessFacts = Object.assign({ at: roundAt, seniority: growthOk }, named ? { basis: POOL_BASIS, memberAt: Math.min(block.at, listAt) } : {}, { rows: list.rows.filter(function(r) { return r.status === STATUS_ACTIVE && !seedKeys.has(r.key); }).map(function(r) {
       var p = !r.urlsDiffer && !r.noUrl && r.url ? parseProbeOrigin(r.url) : null;
       var origin = p && p.protocol === "http:" ? p.protocol + "//" + p.host : null;
       var since = o.growth && typeof o.growth.firstAgreedAt === "function" ? o.growth.firstAgreedAt(r.key) : null;
-      return { key: r.key, addr: r.urlsDiffer ? "disputed" : r.noUrl ? "none" : origin ? "origin" : "other", origin: origin, confirmed: !!origin && okNow.has(r.key),
-        since: Number.isFinite(since) ? since : null, rounds: typeof o.history.okCount === "function" ? o.history.okCount(r.key) : 0 };
-    }) };
+      return Object.assign({ key: r.key, addr: r.urlsDiffer ? "disputed" : r.noUrl ? "none" : origin ? "origin" : "other", origin: origin, confirmed: !!origin && okNow.has(r.key) && (!named || named.has(r.key)),
+        since: Number.isFinite(since) ? since : null, rounds: typeof o.history.okCount === "function" ? o.history.okCount(r.key) : 0 }, named ? { named: named.has(r.key) } : {});
+    }) });
   }
   return {
-    listAt: listAt, roundAt: roundAt, seedsConfigured: o.seeds.length, list: list,
-    counts: list.agreed ? countStatuses(list.rows) : null,
+    listAt: listAt, roundAt: roundAt, seedsConfigured: o.seeds.length, list: list, block: given ? given.block : null, listedBy: given ? "gateway" : "seeds",
+    counts: usable ? countStatuses(list.rows) : null,
     outcomes: outcomes, versions: versions, counted: isCounted, growth: growth,
     reference: reference ? { height: reference.height, observedAt: reference.observedAt } : null,
     everyRound: every,
+    pool: asked ? { kept: asked.length, clocks: poolClocks(asked), faults: pooled ? pooled.faults : 0, answers: pooled && !pooled.faults ? poolAnswers(pooled.results, reference || o.reference(), o.bandBlocks) : null } : null,
+    cohort: cohort,               // seedCohort of this round, or null where the seeds agree on the list: for the log, never published
     witnessFacts: witnessFacts,   // keys and published origins: for the agent's candidate store (witnesses.mjs), never published
     faults: faults,               // reads of this round that ended in an internal error: { list, dials }
     seedErrors: reads.map(function(r) { return { name: r.name, list: r.listError }; })
@@ -526,6 +561,9 @@ export async function runValidatorRound(opts) {
 
 // ---- published objects (counts only) --------------------------------------------------------------------------------
 const iso = function(ms) { return Number.isFinite(ms) ? new Date(ms).toISOString() : null; };
+
+// The states in which on_chain_validators carries counts: two seeds agreed on the list, or the gateway alone reported it.
+export function listShown(oc) { return !!oc && (oc.state === "agreed" || oc.state === "gateway_reported"); }
 
 export function publicOnChainValidators(round, nowMs, cfg) {
   var c = Object.assign({}, WATCH_DEFAULTS, cfg);
@@ -536,11 +574,20 @@ export function publicOnChainValidators(round, nowMs, cfg) {
   var unagreed = function() { out.first_agreed_reason = out.reason; return out; };
   if (!round) return unagreed();
   out.observed_at = iso(round.listAt);
+  if (round.listedBy === "gateway") { out.listed_by = "gateway"; out.latest_block = null; }
   if (nowMs - round.listAt > c.staleMs) { out.state = "stale"; out.reason = "the last read is older than " + Math.round(c.staleMs / 1000) + " s"; return unagreed(); }
+  // The block names validators; that is not a count of who is online. It stands on two seeds, whatever became of the list.
+  if (round.block) out.latest_block = { height: round.block.height, at: iso(round.block.at), named: round.block.keys.length, seeds_agreed: round.list.blockSeeds };
   out.seeds_answered = round.list.seedsAnswered;
   out.seeds_agreed = round.list.seedsAgreed;
   out.min_validator_stake = round.list.stake;
   out.reason = round.list.reason;
+  // One source: its own state, never "agreed", and no first-agreed figure.
+  if (round.list.reported === true) {
+    out.state = "gateway_reported"; Object.assign(out, round.counts);
+    out.first_agreed_reason = "kept only for a list that two public seeds return alike";
+    return out;
+  }
   if (!round.list.agreed) { out.state = "not_agreed"; return unagreed(); }
   out.state = "agreed";
   Object.assign(out, round.counts);
@@ -551,6 +598,19 @@ export function publicOnChainValidators(round, nowMs, cfg) {
   return out;
 }
 
+// The kept pool as DNO asked it in a round without a usable list (kept_pool on validator_watch, only where the list has one
+// source). null: the round had a list, so the pool was not asked on its own. read_at is the time of these answers; the three clocks
+// say how old the pool's admission, membership and last qualification are, and no answer here moves them.
+function publicKeptPool(round, stale) {
+  var p = round.pool, a = p && p.answers;
+  if (!p) return null;
+  var out = Object.assign({ state: "observed", read_at: iso(round.roundAt), kept: p.kept, not_dialed: null, no_answer: null, answered_other_key: null, answered_no_key: null, answered_as_listed: null,
+    at_seed_height: null, off_seed_height: null, height_not_reported: null, height_not_compared: null }, p.clocks || { basis: POOL_BASIS, admitted_at: null, member_at: null, qualified_at: null });
+  if (stale) { out.state = "stale"; out.reason = "the last round is older than the limit for a current one"; return out; }
+  if (!p.kept) { out.state = "empty"; out.reason = "DNO keeps no validator: none met the published rule in the last 24 hours"; return out; }
+  if (!a) { out.state = "read_fault"; out.reason = "a fault in DNO's own read, so no counts are given for this round"; return out; }
+  return Object.assign(out, a, { reason: "no validator list could be used this round; DNO asked only the validators it keeps, and their answers renew nothing" });
+}
 export function publicValidatorWatch(round, nowMs, cfg) {
   var c = Object.assign({}, WATCH_DEFAULTS, cfg);
   var out = { state: "pending", round_at: null, interval_seconds: Math.round(c.intervalMs / 1000), height_band_blocks: c.bandBlocks,
@@ -562,6 +622,7 @@ export function publicValidatorWatch(round, nowMs, cfg) {
   if (c.dials === false) { out.state = "disabled"; out.reason = "dialing validators is turned off on this server"; return out; }
   if (!round) return out;
   out.round_at = iso(round.roundAt);
+  if (round.listedBy === "gateway") out.kept_pool = publicKeptPool(round, nowMs - round.roundAt > c.staleMs);
   if (nowMs - round.roundAt > c.staleMs) { out.state = "stale"; out.reason = "the last round is older than " + Math.round(c.staleMs / 1000) + " s"; return out; }
   out.window = Object.assign({}, round.everyRound.window);
   if (round.faults && round.faults.dials > 0) { out.state = "read_fault"; out.reason = "a fault in DNO's own read: " + round.faults.dials + " dial" + (round.faults.dials === 1 ? "" : "s") + " of this round ended in an internal error, so no counts are given for it"; return out; }
@@ -587,7 +648,8 @@ export function publicValidatorWatch(round, nowMs, cfg) {
 export function listedStatus(round, key, nowMs, cfg) {
   var oc = publicOnChainValidators(round, nowMs, cfg);
   var out = { state: oc.state, status: null, seeds_agreed: oc.seeds_agreed, seeds_configured: oc.seeds_configured, observed_at: oc.observed_at, reason: oc.reason };
-  if (oc.state !== "agreed") return out;
+  if (!listShown(oc)) return out;
+  if (oc.listed_by) out.listed_by = oc.listed_by;
   var k = keyOf(key), hit = null;
   if (k !== null) for (var i = 0; i < round.list.rows.length; i++) if (round.list.rows[i].key === k) { hit = round.list.rows[i]; break; }
   out.status = !hit ? "not_listed" : hit.status === STATUS_ACTIVE ? "ACTIVE" : hit.status === STATUS_UNSTAKING ? "UNSTAKING" : "other";
@@ -598,8 +660,9 @@ export function listedStatus(round, key, nowMs, cfg) {
 // counts only, and the rows the ladder does not show accounted for as the page does. null outside the agreed state.
 // witnessMax: how many validators can be read in a seed's place (RULE.witnessMax; 8 when not given).
 export function validatorsSentence(oc, w, witnessMax) {
-  if (!oc || oc.state !== "agreed") return null;
-  var s = oc.active + " ACTIVE on chain, as " + oc.seeds_agreed + " of " + oc.seeds_configured + " public seeds listed them at " + oc.observed_at.slice(11, 19) + " UTC.";
+  if (!listShown(oc)) return null;
+  var s = oc.active + " ACTIVE on chain, as " + (oc.listed_by === "gateway" ? "the Demos team's public gateway" : oc.seeds_agreed + " of " + oc.seeds_configured + " public seeds") + " listed them at " + oc.observed_at.slice(11, 19) + " UTC.";
+  if (oc.latest_block) s += " Block " + oc.latest_block.height + " names " + oc.latest_block.named + " validators.";
   if (w && w.state === "observed") {
     var span = w.window.minutes === 60 ? "the last hour" : w.window.minutes === 1 ? "the last minute" : "the last " + w.window.minutes + " minutes";
     s += " Of these, " + w.answered_as_listed + " answered DNO as the listed key at the address each published";
@@ -625,7 +688,7 @@ export function validatorsSentence(oc, w, witnessMax) {
 // One log line per round. Counts only.
 export function roundLogLine(round) {
   var l = round.list;
-  var s = "[validators] list: " + (l.agreed ? l.seedsAgreed + "/" + round.seedsConfigured + " seeds agreed, " + round.counts.listed + " rows, " + round.counts.active + " ACTIVE" : l.reason);
+  var s = "[validators] list: " + (l.agreed || l.reported ? (l.agreed ? l.seedsAgreed + "/" + round.seedsConfigured + " seeds agreed" : "reported by the gateway, fits block " + round.block.height + " (" + round.block.keys.length + " named)") + ", " + round.counts.listed + " rows, " + round.counts.active + " ACTIVE" : l.reason);
   if (round.outcomes) {
     var x = round.outcomes;
     s += "; dialed " + (round.counts.active - x.not_dialed) + " of " + round.counts.active + ": " + x.answered_as_listed + " as listed (" + (x.at_seed_height === null ? "heights not compared" : x.at_seed_height + " at the seeds' height") + "), " + x.no_answer + " no answer, " + x.answered_other_key + " other key, " + x.answered_no_key + " no key";
@@ -633,6 +696,9 @@ export function roundLogLine(round) {
     s += "; " + x.origins_dialed + " published origins dialed, " + x.distinct_ips_targeted + " distinct IPs targeted";
     s += "; every round last hour: " + (!round.counted ? "not counted this round" : round.everyRound.count === null ? "window incomplete (" + round.everyRound.window.counted_rounds + "/" + round.everyRound.window.expected_rounds + ")" : round.everyRound.count);
   }
+  if (round.cohort) s += "; own heights read in this round: " + round.cohort.heights + " of " + round.seedsConfigured + " seeds" + (round.cohort.height === null ? ", so no validator joins or renews" : ", median " + round.cohort.height)
+    + round.cohort.seeds.filter(function(x) { return x.error; }).map(function(x) { return ", " + x.name + " " + x.error; }).join("");
+  if (round.pool) s += "; kept pool: " + round.pool.kept + " asked" + (round.pool.answers ? ", " + round.pool.answers.answered_as_listed + " as listed" : "");
   if (round.faults && round.faults.dials > 0) s += "; " + round.faults.dials + " dial" + (round.faults.dials === 1 ? "" : "s") + " ended in an internal error (a fault in DNO's own read): no counts for this round";
   var bad = round.seedErrors.filter(function(e) { return e.list; }).map(function(e) { return e.name + " " + e.list; });
   if (bad.length) s += "; no list from " + bad.join(", ");

@@ -79,7 +79,7 @@ export function probeErrorCategory(err, httpStatus) {
 // reached (code "ConnectionRefused"), and Node's throws TypeError("fetch failed") with the code on err.cause. An error
 // that names a network condition is the peer's or the network's, whatever its class; a TypeError or ReferenceError
 // without one is DNO's own (an invalid configured URL carries ERR_INVALID_URL, which is not a network code).
-var NETWORK_CODE = /^(E(CONN[A-Z]+|HOST[A-Z]+|NET[A-Z]+|AI_[A-Z]+|NOTFOUND|TIMEDOUT|PIPE|ADDRNOTAVAIL|ADDRINUSE|PROTO|ACCES)|Connection(Refused|Reset|Closed|TimedOut)|FailedToOpenSocket|UnexpectedEOF|CERT_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_[A-Z_]+|ERR_TLS_[A-Z_]+|ERR_SOCKET_[A-Z_]+)$/;
+var NETWORK_CODE = /^(E(CONN[A-Z]+|HOST[A-Z]+|NET[A-Z]+|AI_[A-Z]+|NOTFOUND|TIMEDOUT|TIMEOUT|PIPE|ADDRNOTAVAIL|ADDRINUSE|PROTO|ACCES)|Connection(Refused|Reset|Closed|TimedOut)|FailedToOpenSocket|UnexpectedEOF|CERT_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_[A-Z_]+|ERR_TLS_[A-Z_]+|ERR_SOCKET_[A-Z_]+)$/;
 export function networkCodeOf(err) {
   for (var e = err, depth = 0; e && typeof e === "object" && depth < 4; e = e.cause, depth++) {
     if (typeof e.code === "string" && NETWORK_CODE.test(e.code)) return e.code;

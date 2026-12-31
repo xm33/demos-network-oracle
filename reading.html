@@ -1,0 +1,518 @@
+<main id="top">
+<div class="lk">
+<section class="k-sec k-page-open" id="this-cycle" aria-labelledby="cycle-title" tabindex="-1">
+  <div class="k-wrap">
+    <p class="k-hero-kicker"><span class="k-dot" aria-hidden="true"></span><span><span data-network="demos-testnet" data-context="demos-testnet">Demos Testnet · Watch-Only Public Reading</span> <a class="live" id="live" href="#this-cycle" data-state="pending" title="Age of the last completed public observation" aria-label="connecting: reading the age of the last completed public observation"><span class="dot" id="live-dot"></span><span id="live-text">connecting</span></a></span></p>
+    <h1 id="cycle-title">The full reading, field by field</h1>
+    <p class="identity">DNO is an independent, watch-only public observability layer for the Demos testnet.</p><p class="note">DNO compares replies from public Demos testnet nodes and explains what those replies can show. <a class="cta" href="/methodology">How DNO reads</a></p>
+        <div class="k-first-screen-card" id="panel" data-state="pending">
+          <div class="k-status-row">
+            <span class="k-status-pill" id="hero-status-pill"><span class="ind" id="band-ind" data-tone="pending"></span><span id="band-status">reading</span></span>
+            <span class="k-clock-pill"><span id="obs-at">not read yet</span> · <span id="countdown">first read in progress</span></span>
+          </div>
+
+          <div class="k-plain-gloss"><strong>In plain words:</strong> <p class="summary" id="summary" data-src="api">reading</p></div>
+
+          <div class="k-hero-controls">
+            <button type="button" class="k-ctrl-btn" id="btn-pause" aria-pressed="false"><span class="k-ctrl-dot" aria-hidden="true"></span><span id="lbl-pause">Pause data refresh</span></button>
+          </div>
+          <div class="notices" id="notices" hidden></div>
+          <noscript><p class="note" style="margin-top:14px">Without JavaScript this page shows the reading, the counts and the tables as they stood when it was served. The detailed views further down fill in with JavaScript; all of their values are in the JSON this page reads: <a href="/organism">/organism</a>, <a href="/health">/health</a>, <a href="/incidents">/incidents</a> and <a href="/catalog">/catalog</a>.</p></noscript>
+        </div>
+    <aside class="k-hero-context-strip" aria-label="Reading context and disclosures">
+      <div class="k-hero-ctx-cell">
+        <p class="k-meta-k">Principal reason</p>
+        <p class="k-meta-v" id="hero-reason" data-src="api">reading</p><p class="k-meta-v" id="hero-rests"></p>
+      </div>
+      <div class="k-hero-ctx-cell">
+        <p class="k-meta-k">Active conditions</p>
+        <p class="k-meta-v" id="no-conditions">reading</p><p class="opening-conditions" id="opening-conditions" hidden></p>
+      </div>
+      <div class="k-hero-ctx-cell">
+        <p class="k-meta-k">Witness rule</p>
+        <span class="k-rule-badge">In force on the testnet</span>
+        <p class="k-meta-v" style="color:var(--ink-2);">If fewer than 2 of the 3 public seeds report their own height, validators that answer as listed may stand in, and the reading says so.</p>
+      </div>
+      <div class="k-hero-ctx-cell">
+        <p class="k-meta-k">Operator disclosure</p>
+        <p class="k-disclosure-note"><strong>XM33 runs a validator on the public Demos testnet.</strong> DNO is an independent, watch-only public observability layer. It does not validate; in public readings any validator counts like any other.</p><p class="k-disclosure-note" id="reading-boundary">The public reading is never posted on chain. DNO's own posts and its DAHR attempts are two other things; <a href="/health">/health</a> gives this server's state of each.</p><p class="fallback-disclosure" id="fallback-disclosure" hidden></p>
+      </div>
+    </aside>
+  </div>
+</section>
+</div>
+<div class="r5 lk" id="full-reading">
+<section class="section" id="reading-detail" aria-labelledby="fields-title"><div class="wrap"><div class="section-head"><p class="meta">GET /organism, GET /health</p><h2 id="fields-title">The six fields and the seeds behind them</h2></div>
+<div class="panel panel--detail"><div class="ruler" aria-hidden="true"><span class="sweep-fill" id="sweep-fill"></span><span class="sweep-mark" id="sweep-mark"></span></div>
+<div class="see-side">
+        <div class="band" id="band">
+
+          <div class="tile" data-tile="median"><p class="k">median block</p><p class="tv" id="tile-median-v">reading</p><p class="ts" id="tile-median-s" data-src="api"></p></div>
+          <div class="tile" data-tile="seeds"><p class="k">public seeds</p><p class="tv" id="tile-seeds-v">reading</p><p class="ts" id="tile-seeds-s" data-src="api"></p></div>
+        </div>
+        <div class="rsum">
+          <p class="seeds" id="seeds-line" aria-live="polite">The first request to /organism is in flight.</p>
+          <p class="seeds-cap" id="ctx-cap" hidden></p>
+          <p class="seeds-cap" id="ctx-witness-rule" hidden><a href="/methodology#witnesses">How validators stand in</a></p>
+        </div>
+        <div class="strip cards" id="cards">
+          <div data-card="status"><p class="k">status</p><p class="v"><span class="ind" id="status-ind" data-tone="pending"></span><span id="status-value">READING</span></p><p class="sr" id="status-change" role="status" aria-live="polite"></p></div>
+          <div data-card="confidence"><p class="k">confidence</p><p class="v"><span class="ind" data-tone="pending"></span><span class="val">reading</span></p><p class="s" data-src="api"></p></div>
+          <div data-card="risk"><p class="k">risk</p><p class="v"><span class="ind" data-tone="pending"></span><span class="val">reading</span></p><p class="s" data-src="api"></p></div>
+          <div data-card="data_quality"><p class="k">data quality</p><p class="v"><span class="ind" data-tone="pending"></span><span class="val">reading</span></p><p class="s" data-src="api"></p></div>
+          <div data-card="reading_agreement"><p class="k">agreement</p><p class="v"><span class="ind" data-tone="pending"></span><span class="val">reading</span></p><p class="s" data-src="api"></p></div>
+          <div data-card="trend"><p class="k">trend</p><p class="v"><span class="ind" data-tone="pending"></span><span class="val">reading</span></p><p class="s" data-src="api"></p></div>
+        </div>
+        </div>
+<details class="whybox" id="whybox" hidden><summary id="why-q">Why can these two differ?</summary><div id="why-a"></div></details>
+        <details class="explain" id="explain">
+          <summary><span class="xt">Explain this reading</span><span class="xs">the summary, and where each figure comes from</span></summary>
+          <div class="xbody">
+            <p class="xk">Why the status is <span id="x-status">reading</span></p>
+            <div><a href="#summary">The published summary above</a></div>
+            <p class="xk">Where the figures come from</p>
+            <dl class="xsrc">
+              <div><dt>median block, public seeds</dt><dd>this reading, from <code>/organism</code>, <span id="x-at-reading">not read yet</span></dd></div>
+              <div><dt>on chain</dt><dd><span id="x-src-list">the validator list</span>, from <code>/health</code>, <span id="x-at-list">not read yet</span></dd></div>
+              <div><dt>answered as listed</dt><dd>DNO's own check: it dials the address each ACTIVE row published on chain, from <code>/health</code>, <span id="x-at-check">not read yet</span></dd></div>
+            </dl>
+            <p class="xk">What the seeds reported</p>
+            <p id="x-seeds">reading</p>
+            <p class="xk">Why each field reads as it does</p>
+            <ul class="xwhy">
+              <li><span class="xf">status · <span id="xw-status">reading</span></span><span>the summary above</span><a href="/methodology#what-it-measures-status">definition<span class="sr"> of status</span></a></li>
+              <li><span class="xf">confidence · <span data-whyv="confidence">reading</span></span><span class="xw" data-why="confidence"></span><a href="/methodology#what-it-measures-confidence">definition<span class="sr"> of confidence</span></a></li>
+              <li><span class="xf">risk · <span data-whyv="risk">reading</span></span><span class="xw" data-why="risk"></span><a href="/methodology#what-it-measures-risk">definition<span class="sr"> of risk</span></a></li>
+              <li><span class="xf">data quality · <span data-whyv="data_quality">reading</span></span><span class="xw" data-why="data_quality"></span><a href="/methodology#what-it-measures-data-quality">definition<span class="sr"> of data quality</span></a></li>
+              <li><span class="xf">agreement · <span data-whyv="reading_agreement">reading</span></span><span class="xw" data-why="reading_agreement"></span><a href="/methodology#what-it-measures-agreement">definition<span class="sr"> of agreement</span></a></li>
+              <li><span class="xf">trend · <span data-whyv="trend">reading</span></span><span class="xw" data-why="trend"></span><a href="/methodology#what-it-measures-trend">definition<span class="sr"> of trend</span></a></li>
+            </ul>
+            <p class="xnote" id="x-insufficient" hidden>Network observability is limited. Fewer than two probed seeds <span data-v10="answered">reported their own block height</span><span data-v10-hide> and no validator stood in for the missing one</span>, or the observation is stale or not made yet. Peer-listed identities do not enter status.</p>
+            <p class="xnote">LIVE is the age of DNO's last completed observation, not the network's state.</p>
+          </div>
+        </details>
+        <p class="under">The three seeds are public URLs of one organization, Kynesys, which does not operate DNO. Not shown here: how many validators are online, or who runs them.</p>
+
+<p class="bound">LIVE is DNO's own freshness. Status is what the public endpoints showed this cycle. Neither is a score or a go/no-go. API <span id="api-v">reading</span>.</p>
+<div class="panel-tools"><button type="button" class="linkbtn" id="btn-refresh" title="Reads again now. Disabled for 5 s after a read.">Refresh now</button></div></div>
+<h3 class="sub-h">How far does DNO get with each validator?</h3><ul class="bars" id="g-f"></ul><p class="fine" id="g-f-lim"></p></div></section>
+  <section class="section" id="sources-now" aria-labelledby="src-title" tabindex="-1">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">public observation inputs</p>
+        <h2 id="src-title">Sources behind this reading.</h2>
+        <p class="meta">GET /health, GET /organism</p>
+      </div>
+      <p class="note">Two kinds of input can enter a reading, and they carry equal weight on this page. The public seeds come first; validators that answer as listed are read only in a seed's place.</p>
+      <details class="fold" id="fold-source-checks"><summary><span>Inspect the source checks</span><span class="fold-sub">Seed replies and validator witnesses</span></summary><div class="fold-body"><div class="twin">
+        <div class="twin-p">
+          <p class="ek">Configured public seeds</p>
+          <h3 class="twin-h">Three URLs. Two hostnames. One organization.</h3>
+          <p class="fine">Public /info URLs of one organization; one is a second port on another's hostname. Their own heights decide while two of them give one.</p>
+<div class="pop" id="seeds" tabindex="-1">
+        <h3 class="sub-h">Probed seeds<span class="tag">dialed every cycle</span></h3>
+        <div class="pop-notes"><p class="fine">The endpoints status is made of. When fewer than two give their own height, validators that answer as listed stand in for the missing one. Status does not use the catalog. Names are the Kynesys URLs DNO dials.</p></div>
+        <div class="strip scards" id="scards">
+          <div><p class="k">seeds answered</p><p class="v none" id="gc-answered">reading</p></div>
+          <div><p class="k">within 100 blocks of the highest seed</p><p class="v none" id="gc-head">reading</p></div>
+          <div><p class="k">configured seeds</p><p class="v none" id="gc-seeds">reading</p></div>
+        </div>
+        <p class="clock" id="seeds-at"></p>
+        <div class="table-scroll" role="region" aria-label="Probed seeds table" tabindex="0"><table class="nodes">
+          <caption class="sr">Probed seeds: rows with monitored true in GET /health</caption>
+          <thead>
+            <tr>
+              <th scope="col">Seed</th>
+              <th scope="col">Source</th>
+              <th scope="col">Probe</th>
+              <th scope="col">Identity</th>
+              <th scope="col" class="num">Block</th>
+              <th scope="col" class="num">Latency</th>
+              <th scope="col" class="num">Uptime (obs.)</th>
+            </tr>
+          </thead>
+          <tbody id="seeds-body"><tr class="empty"><td colspan="7">Awaiting first reading of /health.</td></tr></tbody>
+        </table></div>
+        <p class="versions" id="versions" hidden></p>
+        <p class="fine" style="margin-top:10px">Uptime (obs.) is DNO's own observation over seven days, not a promise. Latency is this cycle's probe. Identity compares the key a seed reports about itself with the key DNO has configured for that URL.</p>
+      </div>
+        </div>
+        <div class="twin-p" id="witnesses">
+          <p class="ek">Validator witnesses</p>
+          <h3 class="twin-h">Up to eight, only in a seed's place.</h3>
+          <p class="fine">Validators that answered as their listed key at the seeds' height, kept as candidates for 24 hours and renewed only in rounds where the seeds agree.</p>
+          <p class="wit-n" id="wit-n">reading</p>
+          <dl class="wit-facts">
+            <div><dt>read this round</dt><dd id="wit-read">reading</dd></div>
+            <div><dt>with their own height</dt><dd id="wit-own">reading</dd></div>
+            <div><dt>counted in the reading</dt><dd id="wit-counted">reading</dd></div>
+          </dl>
+          <p class="clock" id="wit-at"></p>
+          <p class="fine">Witnesses are not the validator population, and a count of them is not a count of operators.</p>
+        </div>
+      </div></div></details>
+    </div>
+  </section>
+
+  <section class="section section--optional" id="populations" aria-labelledby="pop-title"><div class="wrap"><details class="fold" id="fold-populations"><summary><h2 class="fold-h">Other public observations</h2><span class="fold-sub">Four counts, with their own clocks</span></summary><div class="fold-body">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">distinct counted populations</p>
+        <h2 id="pop-title">Different sources. Different limits.</h2>
+        <p class="meta">GET /health, GET /organism</p>
+      </div>
+      <p class="note">Four counts, each from its own source and on its own clock. They are never added together.</p>
+      <div class="pop4" id="pop4">
+        <div><p class="ek">On-chain validators</p><p class="p4-n" id="p4-oc">reading</p><p class="fine">ACTIVE rows of the getValidators list, only when two public seeds return the same list.</p><p class="clock" id="p4-oc-at"></p><a href="#validators">in detail</a></div>
+        <div><p class="ek">Peer-listed identities</p><p class="p4-n" id="p4-cat">reading</p><p class="fine">A retained catalog from the seeds' peerlists. Not a census, never dialed, never status input.</p><p class="clock" id="p4-cat-at"></p><a href="#catalog">find a node</a></div>
+        <div><p class="ek">DNO's own rounds</p><p class="p4-n" id="p4-rounds">reading</p><p class="fine">Rounds DNO completed in the last 24 hours. A measure of DNO, not of the network.</p><p class="clock" id="p4-rounds-at"></p></div>
+        <div><p class="ek">Seed-median movement</p><p class="p4-n" id="p4-move">reading</p><p class="fine">How the seeds' median height moved over 24 hours. Advancing: it rose from one five-minute window to the next, at any rate. Not block production, not a cause.</p><p class="clock" id="p4-move-at"></p></div>
+      </div>
+    </div>
+  </div></details><p class="fine optional-scope">Separate populations and observation windows; these counts are never added together.</p></div></section>
+
+  <section class="section section--optional" id="validators" aria-labelledby="val-title" tabindex="-1"><div class="wrap"><details class="fold" id="fold-validators-detail"><summary><h2 class="fold-h">Validators, in detail</h2><span class="fold-sub">The list, DNO's own checks, and the last hour</span></summary><div class="fold-body">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">in detail</p>
+        <h2 id="val-title">On-chain validators, in detail</h2>
+        <p class="meta">GET /health</p>
+      </div>
+      <p class="note" id="val-note">The on-chain validators table as the public seeds list it, and what DNO saw when it dialed the address each ACTIVE validator published on chain. Four counts, each inside the one above. Never added to the seed or peer-listed counts. In status only when fewer than two seeds give their own height: up to 8 of them, kept as candidates, are then read in a seed's place.</p>
+      <div class="validator-figures">
+          <div class="tile" data-tile="onchain"><p class="k">on chain</p><p class="tv" id="tile-onchain-v">reading</p><p class="ts" id="tile-onchain-s" data-src="api"></p></div>
+          <div class="tile" data-tile="answered"><p class="k">answered as listed</p><p class="tv" id="tile-answered-v">reading</p><p class="ts" id="tile-answered-s" data-src="api"></p></div>
+          <p class="between"><span id="tile-between">Neither validator figure shows how many validators are online.</span> <a href="/methodology#validators" id="tile-between-a">How these figures are read</a></p></div>
+<details class="fold" id="fold-validators"><summary><span>See the four counts and the last hour</span><span class="fold-sub">each count inside the one above</span></summary>
+      <div class="fold-body">
+      <ol class="ladder" id="ladder" data-mode="pending" aria-label="Validators on chain, each count inside the one above">
+        <li class="rung" data-rung="active">
+          <p class="rung-k">ACTIVE on chain</p>
+          <p class="rung-n none" id="vn-active">reading</p>
+          <span class="rung-bar" aria-hidden="true"><span id="vb-active"></span></span>
+          <p class="rung-d" id="vd-active">Rows with status ACTIVE, when at least two public seeds return the same list.</p>
+          <p class="rung-s" id="vs-active" hidden></p>
+        </li>
+        <li class="rung" data-rung="answered">
+          <p class="rung-k">answered as that key</p>
+          <p class="rung-n none" id="vn-answered">reading</p>
+          <span class="rung-bar" aria-hidden="true"><span id="vb-answered"></span></span>
+          <p class="rung-d" id="vd-answered">DNO dials the address each published on chain; the answer names the same key.</p>
+          <p class="rung-s" id="vs-answered" hidden></p>
+        </li>
+        <li class="rung" data-rung="height">
+          <p class="rung-k">at the seeds' height</p>
+          <p class="rung-n none" id="vn-height">reading</p>
+          <span class="rung-bar" aria-hidden="true"><span id="vb-height"></span></span>
+          <p class="rung-d" id="vd-height">That answer's own height within ±25 blocks of the seeds' median, the band the seeds' agreement uses.</p>
+          <p class="rung-s" id="vs-height" hidden></p>
+        </li>
+        <li class="rung" data-rung="hour">
+          <p class="rung-k">every round, last hour</p>
+          <p class="rung-n none" id="vn-hour">reading</p>
+          <span class="rung-bar" aria-hidden="true"><span id="vb-hour"></span></span>
+          <p class="rung-d" id="vd-hour">Answered as that key at the seeds' height in every counted round of the last 60 minutes.</p>
+          <p class="rung-s" id="vs-hour" hidden></p>
+        </li>
+      </ol>
+      <div class="acct" id="vw-acct" hidden>
+        <div class="acct-h"><p class="acct-k">Each ACTIVE row, this round</p><p class="acct-sub" id="acct-sub" hidden></p></div>
+        <div class="acct-bar" id="acct-bar" aria-hidden="true"></div>
+        <ul class="acct-legend" id="acct-legend" aria-label="Each ACTIVE row, this round"></ul>
+        <ul class="acct-notes" id="acct-notes" hidden></ul>
+      </div>
+      <div class="strip vw-facts" id="vw-facts" hidden></div>
+      <p class="fine vw-cap" id="vw-cap"></p>
+      <div class="seen vw-growth" id="vw-growth" data-mode="pending" hidden>
+        <p class="seen-n"><span class="n none" id="vg-n">reading</span><span class="k">ACTIVE</span></p>
+        <p class="meta" id="vg-line"></p>
+        <p class="fine seen-cap">First counted on an agreed getValidators list. Not the catalog. Not a census.</p>
+        <p class="fine vg-note" id="vg-note" hidden></p>
+      </div>
+      </div></details>
+      <noscript><p class="note" id="vw-line">Validator counts are published on <a href="/health">/health</a> as on_chain_validators and validator_watch.</p></noscript>
+    </div>
+  </div></details><p class="fine">Not part of this reading: peer-listed identities and the on-chain validator count.</p></div></section>
+
+  <section class="section section--optional" id="formed" aria-labelledby="formed-title"><div class="wrap"><details class="fold" id="fold-formation"><summary><h2 class="fold-h">How the reading is formed</h2><span class="fold-sub">The source rules, step by step</span></summary><div class="fold-body">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">disclosed process</p>
+        <h2 id="formed-title">How the reading is formed.</h2>
+        <p class="meta">GET /health, GET /organism</p>
+      </div>
+      <p class="note">DNO reads five kinds of input. Status is made of the public seeds. When fewer than two of them give their own height, validators that answer as listed stand in.<span class="js-only"> Select a path.</span></p>
+      <figure class="branch" id="branch" aria-labelledby="branch-cap">
+        <figcaption id="branch-cap" class="ek">Which heights the reading uses, in order</figcaption>
+        <ol>
+          <li data-mode="seeds_only"><p class="b-k">Two or more public seeds give their own height</p><p class="b-v">The seeds alone decide. No validator enters the reading.</p></li>
+          <li data-mode="seed_and_validators validators_only"><p class="b-k">Fewer than two do</p><p class="b-v">Kept validators that answer as listed stand in: beside one seed, those within 25 blocks of it; with no seed, two or more within 25 blocks of each other.</p></li>
+          <li data-mode="insufficient"><p class="b-k">Still fewer than two heights</p><p class="b-v">No reading: data quality is insufficient and status is unknown.</p></li>
+        </ol>
+        <p class="fine" id="branch-now"></p><p class="fine" id="branch-standins" hidden></p>
+      </figure>
+      <details class="fold" id="fold-paths"><summary><span>The five kinds of input DNO reads</span><span class="fold-sub">which enter status, and which never do</span></summary>
+      <div class="fold-body">
+      <div class="paths" id="paths" role="tablist" aria-label="What DNO reads">
+        <button type="button" class="path path--status" role="tab" id="tab-seeds" data-path="seeds" aria-selected="true" aria-controls="path-panel">
+          <span class="path-k"><span class="path-name">Public seeds</span><span class="tag">enters status</span></span>
+          <span class="path-flow" aria-hidden="true"><span>/info</span><span data-v10="heights">own heights</span><span>median ±25</span><span>agreement</span></span>
+          <span class="path-end"><span class="ind" id="pe-ind" data-tone="pending"></span><span id="pe-status">status</span><span class="path-pulse" id="pulse"></span></span>
+          <span class="path-live" id="pl-seeds">reading</span>
+        </button>
+        <button type="button" class="path" role="tab" id="tab-rpc" data-path="rpc" aria-selected="false" aria-controls="path-panel">
+          <span class="path-k"><span class="path-name">Cross-check RPCs</span><span class="tag">not in status</span></span>
+          <span class="path-flow" aria-hidden="true"><span>answered?</span><span>latency</span></span>
+          <span class="path-end path-end--off"><span>/federate</span></span>
+          <span class="path-live">not in /organism</span>
+        </button>
+        <button type="button" class="path" role="tab" id="tab-fixnet" data-path="fixnet" aria-selected="false" aria-controls="path-panel">
+          <span class="path-k"><span class="path-name">Fixnet probe</span><span class="tag">reference only</span></span>
+          <span class="path-flow" aria-hidden="true"><span>fixnet peerlists</span><span>probe public origins</span></span>
+          <span class="path-end path-end--off"><span>/reference</span></span>
+          <span class="path-live">a separate network</span>
+        </button>
+        <button type="button" class="path" role="tab" id="tab-catalog" data-path="catalog" aria-selected="false" aria-controls="path-panel">
+          <span class="path-k"><span class="path-name">Peer-listed identities</span><span class="tag">never dialed</span></span>
+          <span class="path-flow" aria-hidden="true"><span>seeds' peerlists</span><span data-v10="recorded">kept after 2 lists</span></span>
+          <span class="path-end path-end--off"><span>/catalog</span></span>
+          <span class="path-live" id="pl-catalog">reading</span>
+        </button>
+        <button type="button" class="path" role="tab" id="tab-validators" data-path="validators" aria-selected="false" aria-controls="path-panel">
+          <span class="path-k"><span class="path-name">On-chain validators</span><span class="tag" id="vt-path">stand in for a seed</span></span>
+          <span class="path-flow" aria-hidden="true"><span>getValidators</span><span>2 seeds agree</span><span>dial /info</span></span>
+          <span class="path-end path-end--off"><span>/health</span></span>
+          <span class="path-live" id="pl-validators">reading</span>
+        </button>
+      </div>
+      <div class="path-panel" id="path-panel" role="tabpanel" aria-labelledby="tab-seeds" tabindex="0"></div>
+      </div></details>
+      <noscript><p class="note" style="margin-top:16px">The five: the public seeds, which enter status; cross-check RPCs; the fixnet probe; peer-listed identities, never dialed; and on-chain validators, listed by the seeds and dialed at the address each published; those that answer as listed stand in when fewer than two seeds give their own height. Each is described on <a href="/methodology">/methodology</a>.</p></noscript>
+    </div>
+  </div></details></div></section>
+
+  <section class="section section--optional" id="agreement" aria-labelledby="agreement-title"><div class="wrap"><details class="fold" id="fold-agreement-detail"><summary><h2 class="fold-h">Compare the reported block heights</h2><span class="fold-sub">Agreement details and the block-scale view</span></summary><div class="fold-body">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">in detail</p>
+        <h2 id="agreement-title">Agreement, in detail</h2>
+        <p class="meta">GET /health</p>
+      </div>
+      <p class="note">Agreement among the heights DNO compared this cycle: the seeds' own; when validators stand in, one seed's and its closest validator's, or the validators' alone. Not a count of the network.</p>
+      <div class="strip agree-strip" id="agree-strip">
+        <div data-card="agreement"><p class="k">agreement</p><p class="v"><span class="ind" id="ag-ind" data-tone="pending"></span><span id="ag-state">reading</span></p><button type="button" class="linkbtn xbtn" data-x="agreement" aria-expanded="false" aria-controls="x-agree">Explain<span class="sr"> agreement</span></button></div>
+        <div><p class="k">aligned / compared heights</p><p class="v none" id="ag-aligned">reading</p></div>
+        <div><p class="k">block spread</p><p class="v none" id="ag-spread">reading</p></div>
+        <div><p class="k">median block</p><p class="v odo" id="odo" role="img" aria-label="Median block not read yet"><span class="odo-none">reading</span></p><p class="s" id="ag-height" data-src="api" hidden></p></div>
+      </div>
+      <div class="xfree" id="x-agree" hidden></div>
+      <p class="reason" id="ag-reason" data-src="api"></p>
+      <details class="fold" id="fold-agree"><summary><span>Each configured seed against the median</span><span class="fold-sub">drawn on a block scale</span></summary>
+      <div class="fold-body">
+      <figure class="agree-fig">
+        <figcaption class="fig-cap"><span class="fig-title">Each configured seed against the median</span><span class="fine" id="agree-cap"></span></figcaption>
+        <p class="fine lane-key"><span><svg width="12" height="12" aria-hidden="true"><circle class="key-own" cx="6" cy="6" r="4.5"/></svg> <span data-v10="the height counted for the seed">the seed's own height</span></span><span data-v10-hide><svg width="12" height="12" aria-hidden="true"><circle class="key-peer" cx="6" cy="6" r="4.5"/></svg> its first listed peer's height, not counted</span></p>
+        <div class="agree-wrap" id="agree-wrap"></div>
+      </figure>
+      </div></details>
+    </div>
+  </div></details></div></section>
+
+  <section class="section" id="find-node" aria-labelledby="find-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">existing public lookup</p>
+        <h2 id="find-title">Find a node.</h2>
+        <p class="meta">GET /health, GET /catalog/lookup</p>
+      </div>
+<div class="pop" id="catalog" tabindex="-1">
+        <h3 class="sub-h">Peer-listed identities<span class="tag">not dialed</span></h3>
+        <div class="pop-notes"><p class="fine" data-v10="Identities DNO recorded from peerlists, the public seeds' and its own node's, with when each was first seen.">Public peerlist identities, retained after two public lists report them.</p></div>
+
+        <div class="finder" role="search">
+          <p class="finder-label"><label for="find">Find a node</label> <span class="dim wide" aria-hidden="true">· <kbd>Ctrl</kbd> <kbd>K</kbd> or <kbd>⌘</kbd> <kbd>K</kbd> from anywhere on the page</span></p>
+          <div class="finder-row">
+            <input id="find" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="0x… key, its first characters, or discovered-xxxx" aria-describedby="find-hint" aria-keyshortcuts="Control+K Meta+K">
+            <button type="button" class="btn" id="find-clear">Clear</button>
+          </div>
+          <p class="fine" id="find-hint">Search this page by public key or discovered name. <span data-v10="Nothing typed here is sent anywhere.">Only <strong>Check the full key</strong> sends a key to /catalog/lookup.</span></p>
+          <p class="find-result" id="find-result" role="status" aria-live="polite"></p>
+          <p class="find-actions" id="find-actions" hidden><button type="button" class="btn" id="lookup-btn">Check the full key</button><span class="fine">Sends this key to GET /catalog/lookup for an exact match.</span></p>
+          <p class="find-result" id="lookup-result" role="status" aria-live="polite"></p>
+        </div>
+        <details class="fold" id="fold-catalog"><summary><span>Show the list of identities</span><span class="fold-sub">opens by itself when you search</span></summary>
+      <div class="fold-body"><div class="seen">
+          <p class="seen-n"><span class="n none" id="gc-seen">reading</span><span class="k" data-v10="recorded">kept</span></p>
+          <p class="meta" id="growth-line"></p>
+          <p class="meta" id="crawl-line" hidden></p>
+          <p class="fine seen-cap">Retained catalog. Not a census.</p>
+        </div>
+        <div class="overlap" id="overlap" hidden>
+          <p class="overlap-k">Listed by how many of the public peerlists read, latest crawl</p>
+          <div class="overlap-bars" id="overlap-bars"></div>
+          <p class="fine">A count of lists, not a count of the network.</p>
+        </div>
+        <p class="fine seen-drop" id="seen-drop" hidden>After the 1.1 update this count dropped once: rows DNO recorded from its own node stay hidden until two public peerlists have listed them. That is not nodes leaving.</p>
+      <div class="cat-tools">
+          <p class="fine cat-cap">Each row is shown as discovered- plus the last 4 characters of its identity, in hex order.<span id="cat-cap-more" hidden> Select a row for what public peerlists reported about it.</span></p>
+          <div class="seg cat-filter" id="cat-filter" role="group" aria-label="Show catalog rows" hidden>
+            <button type="button" class="btn" data-f="all" aria-pressed="true">All<span class="n"></span></button>
+            <button type="button" class="btn" data-f="now" aria-pressed="false">Listed now<span class="n"></span></button>
+            <button type="button" class="btn" data-f="not" aria-pressed="false">Not listed now<span class="n"></span></button>
+          </div>
+        </div>
+        <ul class="cat-grid" id="cat-grid" aria-label="Peer-listed identities"><li class="cat-empty">Awaiting first reading of /health.</li></ul>
+      </div></details>
+        <p class="owner-line">Peer-listed identities from the public seeds. Not dialed. Not the on-chain validators table. Not a census of the public Demos testnet.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--optional" id="last-24h" aria-labelledby="h24-title"><div class="wrap"><details class="fold" id="fold-24h"><summary><h2 class="fold-h">The last 24 hours, in figures</h2><span class="fold-sub">Rolling totals and coverage</span></summary><div class="fold-body">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">observation record</p>
+        <h2 id="h24-title">Recent context</h2>
+        <p class="meta">GET /organism</p>
+      </div>
+      <p class="note">Aggregate observation from the most recent 24 hours of probe cycles. Public-network only.</p>
+      <details class="fold" id="fold-recent-context"><summary><span>The last 24 hours</span><span class="fold-sub">Rolling observations and coverage</span></summary><div class="fold-body"><div class="strip h24" id="h24" data-n="1"><div><p class="k">last 24 hours</p><p class="v">reading</p></div></div></div></details>
+      <p class="fine h24-note">A height that stops is reported as observed. Cause is not known from here.</p>
+    </div>
+  </div></details></div>
+  <div class="wrap"><details class="fold" id="fold-tables"><summary><h3 class="fold-h">The homepage graphs, as tables</h3></summary>
+    <p class="g-snap" id="g-snap" hidden></p><p class="note" id="g-note" hidden></p>
+    <h4 class="sub-h">Public seeds and direct-watch outcomes</h4>
+    <div class="n-box" tabindex="0" role="region" aria-label="Public seeds and direct-watch outcomes, numbers"><table><thead><tr><th scope="col">Population</th><th scope="col">Reported value</th><th scope="col">Clock</th></tr></thead><tbody id="tb-orbit"><tr><td>Not read yet</td><td class="k-mono">–</td><td class="k-mono">–</td></tr></tbody></table></div>
+    <h4 class="sub-h">Validators over time</h4>
+    <div class="n-box" id="n-val" tabindex="0" role="region" aria-label="Validators over time, numbers"><!--dno:table-val--></div>
+    <h4 class="sub-h">Chain height over time</h4>
+    <div class="n-box" id="n-h" tabindex="0" role="region" aria-label="Chain height over time, numbers"><!--dno:table-h--></div>
+    <h4 class="sub-h">Average seconds per block</h4>
+    <div class="n-box" id="n-p" tabindex="0" role="region" aria-label="Average seconds per block, numbers"><!--dno:table-p--></div>
+    <h4 class="sub-h">Chain age milestones</h4>
+    <div class="n-box" id="n-age" tabindex="0" role="region" aria-label="Chain age milestones, numbers"><!--dno:table-age--></div>
+    <h4 class="sub-h">24-hour observation buckets</h4>
+    <div class="n-box" id="n-s" tabindex="0" role="region" aria-label="24-hour observation buckets, numbers"><!--dno:table-s--></div>
+    <h4 class="sub-h">Latest public seed answers</h4>
+    <div class="n-box" id="n-l" tabindex="0" role="region" aria-label="Latest public seed answers, numbers"><!--dno:table-l--></div>
+  </details></div></section>
+
+
+
+  <section class="section" id="perspectives" aria-labelledby="persp-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">three ways to explore</p>
+        <h2 id="persp-title">One observatory. Three perspectives.</h2>
+      </div>
+      <div class="persp">
+        <a class="persp-c" href="/about-demos"><p class="ek">Start here</p><p class="persp-h">New to Demos</p><p class="fine">What Demos is, what a validator and a shard are in its own docs, and what DNO can and cannot see of them.</p><span class="persp-go">Learn the basics →</span></a>
+        <a class="persp-c" href="/reference"><p class="ek">Explore</p><p class="persp-h">Inspect the observations</p><p class="fine">The reference tables, the timeline of records, the criteria and the commerce observations, each with its own clock.</p><span class="persp-go">Open the reference →</span></a>
+        <a class="persp-c" href="/docs"><p class="ek">Developers</p><p class="persp-h">Use the read-only API</p><p class="fine">Every endpoint, its fields and its limits; the agent guide shows how software should read <code>unknown</code>.</p><span class="persp-go">Open the API docs →</span></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="api" aria-labelledby="api-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="ek">read-only public interface</p>
+        <h2 id="api-title">For developers</h2>
+      </div>
+      <p class="note">Use the public, read-only JSON endpoints. Examples and the schema are below.</p>
+      <details class="fold" id="fold-api-example"><summary><span>Use the public API</span><span class="fold-sub">Request examples and JSON response</span></summary><div class="fold-body"><div class="console">
+        <div class="console-bar">
+          <div class="seg ep-seg" id="ep-seg" role="group" aria-label="Endpoint">
+            <button type="button" class="btn" data-ep="organism" aria-pressed="true">/organism</button>
+            <button type="button" class="btn" data-ep="health" aria-pressed="false">/health</button>
+            <button type="button" class="btn" data-ep="catalog" aria-pressed="false" data-v10-hide>/catalog?listed=not</button>
+            <button type="button" class="btn" data-ep="incidents" aria-pressed="false">/incidents</button>
+            <button type="button" class="btn" data-ep="peers" aria-pressed="false">/peers</button>
+          </div>
+          <div class="seg" id="lang-seg" role="group" aria-label="Snippet language">
+            <button type="button" class="btn" data-lang="curl" aria-pressed="true">curl</button>
+            <button type="button" class="btn" data-lang="js" aria-pressed="false">JavaScript</button>
+            <button type="button" class="btn" data-lang="py" aria-pressed="false">Python</button>
+          </div>
+        </div>
+        <p class="ep-what" id="ep-what"></p>
+        <div class="snip-wrap"><pre class="snippet" tabindex="0"><code id="snippet"></code></pre><button type="button" class="btn" id="copy-btn">Copy</button></div>
+        <details class="raw" id="raw-toggle">
+          <summary id="raw-sum">GET /organism: the JSON an agent gets</summary>
+          <div class="send-row"><button type="button" class="btn btn-strong" id="send-btn">Send request</button><span class="meta" id="send-meta"></span></div>
+          <pre class="resp" id="resp" tabindex="0" aria-label="Response body"></pre>
+        </details>
+      </div></div></details>
+      <div class="dahr-block" id="dahr-block" hidden>
+        <p class="dahr" id="dahr"></p>
+        <p class="meta" id="dahr-meta"></p>
+      </div>
+      <noscript><p class="note" style="margin-top:16px">Each endpoint answers a plain GET, for example <a href="/organism">/organism</a> or <a href="/health">/health</a>.</p></noscript>
+      <p class="links mono"><a href="/docs">All endpoints</a><a href="/organism/schema">/organism/schema</a><a href="/agent">Agent guide</a></p>
+      <span class="sr" role="status" id="copy-status"></span>
+    </div>
+  </section>
+
+  <section class="section" id="limits" aria-label="Limits and method">
+    <div class="wrap split">
+      <div>
+        <h2>What this reading cannot see</h2>
+        <ul class="limits">
+          <li>Who is in the shard, or who the secretary is, beyond what a node publishes about its own. DNO does not use or check that.</li>
+          <li>Vote counts, any validator's stake, official admission, or any private vantage.</li>
+          <li>Whether peer-listed identities answer. They were not dialed.</li>
+          <li>Why a validator did not answer DNO. No answer from here does not change its row on chain.</li>
+          <li>What stands behind a published address that several keys share. Its answer names one key.</li>
+          <li>Whether the chain stopped, or only the nodes DNO reads did. The three seeds are public URLs of one organization.</li>
+          <li>Who runs a validator that stands in for a seed: DNO does not check. One within 25 blocks of the seed's height is enough for a reading; with no seed, two that agree are, when they are more than half of those that gave a height.</li>
+          <li>Whether a block the seeds agree on is final, or held by every validator. Seeds that report the same height are compared on their block hash; that result is on <a href="/health">/health</a> as <code>block_identity</code>, and does not enter this reading.</li>
+          <li>Blocks and transactions are on the chain explorer. This page is the public reading from named seeds, and from validators that stand in for them.</li>
+          <li>Why height stopped. A designed pause and a fault look the same from here.</li>
+        </ul>
+      </div>
+
+    </div>
+    <div class="wrap words" id="words"><details class="fold" id="fold-words"><summary><span>What each word means</span><span class="fold-sub">DNO's words beside Demos' own</span></summary>
+      <div class="fold-body"><div>
+        <h2>How the reading is made</h2>
+        <ul class="method">
+          <li><a href="/methodology">Methodology</a><span>What DNO reads, how each state is derived, and where the observation stops.</span></li>
+          <li><a href="/about-demos">About Demos</a><span>What the Demos docs say about validators, shards and a node's own health, and what DNO sees of each.</span></li>
+          <li><a href="/sources">Sources</a><span>The seeds and validators read each cycle, and the deterministic rules that combine them.</span></li>
+          <li><a href="/agent">Agent</a><span>How software agents consume the API.</span></li>
+          <li><a href="/reference">Reference</a><span>The fixnet probe and the peer-listed identities, in two tables.</span></li>
+        </ul>
+      </div>
+      <h2>Whose word is it</h2>
+      <p class="note">DNO's words describe what it saw from outside. Demos uses its own words for a node's health and a validator's status. DNO counts validator statuses as the public seeds list them; it does not see a node's own health.</p>
+
+      <div class="words-grid">
+        <div>
+          <p class="words-k">DNO's words · seen from outside</p>
+          <dl class="words-list">
+            <div><dt><code>stable</code></dt><dd>this cycle's reading of the public seeds, or of the validators standing in for them, while DNO has not counted 30 minutes without a new height. Not <code>ok</code>, not <code>ACTIVE</code>.</dd></div>
+            <div><dt><code>strong</code></dt><dd>every height compared sits within ±25 blocks of the median, and the spread is at most 20 blocks.</dd></div>
+            <div><dt><code>sufficient</code></dt><dd><span data-v10="at least two seeds answered, and the observation is at most 300 s old.">at least two seeds reported their own height, or validators that answer as listed stood in for the missing one, and the observation is at most 300 s old.</span> It describes DNO's vantage, not the network.</dd></div>
+            <div><dt>peer-reported</dt><dd>what a public peerlist said. Never confirmed by DNO.</dd></div>
+            <div><dt>at the seeds' height</dt><dd>a validator's own height, in its answer to DNO, within ±25 blocks of the seeds' median. Not Demos' sync check.</dd></div>
+            <div><dt>IP addresses targeted</dt><dd>the distinct public IP addresses DNO selected as dial targets in a watch round, answered or not: the first address each published name resolved to. One address can front many machines and one name can have several addresses, so it counts neither machines nor operators.</dd></div>
+            <div><dt>stands in</dt><dd>a validator that answered as the key the validators list holds, read in the place of a seed that gave no height. It can count with a seed. It cannot count against one.</dd></div>
+            <div><dt>first counted</dt><dd>on DNO's own clock. A peer-listed identity: when a public peerlist first listed it, once a second has. An ACTIVE key: the first agreed validators list that showed it. Not the chain's <code>firstSeen</code>.</dd></div>
+          </dl>
+        </div>
+        <div>
+          <p class="words-k">Demos' words · not DNO's</p>
+          <dl class="words-list words-list--off">
+            <div><dt><code>ok</code> <code>degraded</code> <code>dormant</code> <code>failing</code></dt><dd>a node's own GET /health. DNO does not read it.</dd></div>
+            <div><dt><code>ACTIVE</code> <code>UNSTAKING</code> <code>EXITED</code></dt><dd>a row in the on-chain validators table. DNO counts the rows of the list two public seeds return alike. That list shows validators as of the block it was read; validators that are leaving or have left may not appear in it, so it is not a count of either. DNO assigns none of these statuses.</dd></div>
+            <div><dt>out of sync</dt><dd>consensus Phase 1: a validator skipped from shard composition for those blocks. Not slashing. DNO does not see it.</dd></div>
+          </dl>
+          <p class="fine" style="margin-top:12px">Sources and the full table: <a href="/about-demos#words">About Demos</a>.</p>
+        </div>
+      </div>
+      </div></details>
+    </div>
+  </section>
+</div>
+</main>
