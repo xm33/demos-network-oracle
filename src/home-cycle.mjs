@@ -5,10 +5,12 @@
 var isNum = function(v) { return typeof v === "number" && Number.isFinite(v); };
 var fmt = function(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); };
 
+// on_chain_validators carries counts when two seeds agreed on the list, or when the gateway alone reported it.
+export function listShown(oc) { return !!oc && (oc.state === "agreed" || oc.state === "gateway_reported"); }
 // The ACTIVE count as the agreeing seeds list it (on_chain_validators while agreed), or null: the band's on-chain tile
 // shows this count, and the seeds line names the same count or none.
 export function leadCount(oc) {
-  return oc && oc.state === "agreed" && isNum(oc.active) && isNum(oc.seeds_agreed) ? oc.active : null;
+  return listShown(oc) && isNum(oc.active) && (oc.state === "gateway_reported" || isNum(oc.seeds_agreed)) ? oc.active : null;
 }
 
 // The second line, in parts. r is one observation: { publicNodes (the configured seeds, each with ok), agreement (the
@@ -213,6 +215,7 @@ export function listSource(h) {
   var oc = h && objOf(h.on_chain_validators);
   if (!oc) return "the validator list";
   var why = typeof oc.reason === "string" ? oc.reason.trim() : "";
+  if (oc.state === "gateway_reported") return why || "a validator list from one source";
   if (oc.state === "agreed") return why || "at least two public seeds returned the same validator list";
   var head = oc.state === "pending" ? "no validator list yet" : oc.state === "stale" ? "no current validator list" : "no agreed validator list";
   return why ? head + ": " + why : head;
@@ -248,7 +251,7 @@ export function groupDigits(s) {
 // oc: /health.on_chain_validators; pending: the list read has not completed. Returns { text, dim }.
 export function unstakingCell(oc, pending) {
   oc = objOf(oc);
-  if (!oc || oc.state !== "agreed") return { text: pending ? "reading" : "not reported", dim: true };
+  if (!listShown(oc)) return { text: pending ? "reading" : "not reported", dim: true };
   if (isNum(oc.unstaking)) return { text: fmt(oc.unstaking) + " listed, not dialed", dim: false };
   return { text: "none in this list · not a count of validators leaving", dim: false };
 }

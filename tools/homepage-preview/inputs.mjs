@@ -23,3 +23,10 @@ export const SCENARIOS = { capture: ["organism-capture-20261021T072727Z.json", "
   capture_witnesses: ["organism-capture-20261023T122827Z.json", "health-capture-20261023T122827Z.json"],
   seeds_only: ["organism-seeds_only.json", "health-seeds_only.json"], seed_and_validators: ["organism-seed_and_validators.json", "health-seed_and_validators.json"],
   validators_only: ["organism-validators_only.json", "health-validators_only.json"], insufficient: ["organism-insufficient.json", "health-insufficient.json"] };
+
+// Derived offline cases for the Stage 1 opening. Existing capture filenames and
+// SCENARIOS remain unchanged so the original fixture-consistency checks retain
+// their targets. stage1-fixtures.mjs documents each deliberate mutation.
+export const STAGE1_SCENARIOS = ["seeds_only", "seed_and_validators", "validators_only", "insufficient",
+  "stale", "no_observation", "conditions_one", "conditions_three", "conditions_failed",
+  "conditions_mismatch", "conditions_resolved", "conditions_count_missing", "health_adjacent", "long_summary", "validators_null", "invalid_timestamp", "future_timestamp"];

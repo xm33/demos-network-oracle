@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { Database } from "bun:sqlite";
-import { createCandidateStore, nextCandidates, readWitnesses, witnessSnapshot, WITNESS_MAX, CANDIDATE_MAX_AGE_MS, WITNESS_LOOKUP_TIMEOUT_MS } from "./witnesses.mjs";
+import { createCandidateStore, nextCandidates, poolClocks, readWitnesses, witnessSnapshot, WITNESS_MAX, CANDIDATE_MAX_AGE_MS, WITNESS_LOOKUP_TIMEOUT_MS } from "./witnesses.mjs";
 import * as W from "./witnesses.mjs";
 import { RULE } from "./status-rule.mjs";
 import { parseProbeOrigin, resolvePublicProbeOrigin } from "./public-safety.mjs";
@@ -214,6 +214,16 @@ console.log("\n[" + TAG + "] the candidates, kept");
   check("C19 a stored list whose time no date can hold is not used: none kept, nothing thrown, and the store still counts as read", refused.length === 6 && refused.every((r) => r[0] === true && r[1] === 0 && r[2] === null), JSON.stringify(refused));
   const d3 = new Database(":memory:"); d3.run("CREATE TABLE dno_meta (key TEXT PRIMARY KEY, value TEXT)");
   d3.run("INSERT INTO dno_meta (key, value) VALUES ('witness_candidates', ?)", [JSON.stringify({ agreed_at: T, candidates: [{ key: K(0x51), url: "http://203.0.113.9:1", at: 9e15 }, { key: K(0x52), url: "http://203.0.113.9:2", at: -1 }, { key: K(0x53), url: "http://203.0.113.9:3", at: T - 5 }] })]);
+  // A network whose seeds give no list (mainnet): three times each, and a row of its own.
+  const day = CANDIDATE_MAX_AGE_MS, cand = (n, o) => Object.assign({ key: K(n), url: "http://203.0.113.9:" + n, at: T - 5, since: T - 9 * day, member: T - 9 }, o), d4 = new Database(":memory:"), p4 = createCandidateStore(d4, "net:1:ab");
+  p4.save([cand(0x51), cand(0x52, { at: T - day }), cand(0x53, { member: T - day }), cand(0x54, { since: undefined }), cand(0x55, { member: undefined }), cand(0x56, { at: undefined }), cand(0x57, { since: "1" })], T);
+  eq("C21 on mainnet a candidate without all three times is dropped, and none is filled in from another", p4.load(T).candidates.map((c) => c.key.slice(0, 2)), ["51", "52", "53"]);
+  eq("C22 it is read while its last answer and its membership are each at most 24 h old; a long stay is no limit and no help", p4.load(T + 1).candidates, [cand(0x51)]);
+  check("C23 a time to come is no evidence: neither an answer, a membership nor an admission later than the last answer", [{ at: T + 9 }, { member: T + 9 }, { since: T }].every((o) => { const q = createCandidateStore(null, "net:1:ab"); q.save([cand(0x51, o)], T); return q.load(T).candidates.length === 0; }));
+  check("C24 its row carries the network's context: another context, another genesis or the testnet's name finds nothing there, and it finds nothing in theirs", createCandidateStore(d4, "net:1:ab").load(T).candidates.length === 3 && [createCandidateStore(d4), createCandidateStore(d4, "net:1:cd"), createCandidateStore(d4, "net:2:ab")].every((q) => q.load(T).candidates.length === 0)
+    && (createCandidateStore(d4).save(list, T), createCandidateStore(d4, "net:1:ab").load(T).candidates.length === 3) && d4.query("SELECT COUNT(*) AS n FROM dno_meta").get().n === 2);
+  eq("C25 what is published of them is the oldest and the newest of each time; candidates without them, or none, have none", [poolClocks([cand(0x51), cand(0x52, { at: T - 7, since: T - 8 })]), poolClocks(kept), poolClocks([])],
+    [{ basis: "gateway_list_and_block", admitted_at: { oldest: new Date(T - 9 * day).toISOString(), newest: new Date(T - 8).toISOString() }, member_at: { oldest: new Date(T - 9).toISOString(), newest: new Date(T - 9).toISOString() }, qualified_at: { oldest: new Date(T - 7).toISOString(), newest: new Date(T - 5).toISOString() } }, null, null]);
   eq("C20 a stored candidate whose own time no date can hold takes the list's time; one with a time keeps it", createCandidateStore(d3).load(T + 1).candidates.map((c) => c.at), [T, T, T - 5]);
 }
 
@@ -225,7 +235,7 @@ console.log("\n[" + TAG + "] the candidates are the only thing this module keeps
   db.run("INSERT INTO dno_meta (key, value) VALUES ('catalog_count_started', '1780000000000')");
   createCandidateStore(db).save([{ key: K(0x51), url: "http://203.0.113.9:53550" }], T);
   eq("H1 one row of dno_meta, and the other rows are left as they were", db.query("SELECT key FROM dno_meta ORDER BY key").all().map((r) => r.key), ["catalog_count_started", "witness_candidates"]);
-  check("H2 no validator's height is kept by this module: the height clock needs none (it stands on the heights of a round, not on what each validator gave before)", Object.keys(W).sort().join(" ") === "CANDIDATE_MAX_AGE_MS WITNESS_LOOKUP_TIMEOUT_MS WITNESS_MAX createCandidateStore nextCandidates readWitnesses witnessSnapshot"
+  check("H2 no validator's height is kept by this module: the height clock needs none (it stands on the heights of a round, not on what each validator gave before)", Object.keys(W).sort().join(" ") === "CANDIDATE_MAX_AGE_MS POOL_BASIS WITNESS_LOOKUP_TIMEOUT_MS WITNESS_MAX createCandidateStore nextCandidates poolClocks readWitnesses witnessSnapshot"
     && !/"h"|height/.test(db.query("SELECT value FROM dno_meta WHERE key = 'witness_candidates'").get().value), Object.keys(W).sort().join(" "));
 }
 
@@ -263,6 +273,13 @@ console.log("\n[" + TAG + "] who is kept after a counted round (nextCandidates)"
   check("M13b a row whose key cannot be kept (not 64 lower-case hex digits) takes none of the " + WITNESS_MAX + " places: eight such rows, listed longest and answering, leave all eight to the keys that can be kept",
     keys(nextCandidates([], facts(unkeepable.concat(newer)))) === "10 11 12 13 14 15 16 17" && nextCandidates([], facts(unkeepable)).length === 0, keys(nextCandidates([], facts(unkeepable.concat(newer)))));
   check("M14 with no first list known for any key the order is counted rounds, then key", keys(nextCandidates([], facts([row(0x41, { confirmed: true, since: null, rounds: 1 }), row(0x42, { confirmed: true, since: null, rounds: 3 }), row(0x40, { confirmed: true, since: null, rounds: 1 })]))) === "42 40 41");
+  // Mainnet's facts: a basis, the time of the block two seeds returned, and whether it names the row.
+  const D = CANDIDATE_MAX_AGE_MS, pf = (rows, o) => Object.assign(facts(rows), { basis: "gateway_list_and_block", memberAt: T - 30 }, o), pk = (n, o) => Object.assign({ key: K(n), url: U(n), at: T - HOUR, since: T - 2 * HOUR, member: T - HOUR }, o);
+  eq("M16 on mainnet one that is named and answered joins with three times: admission and answer now, membership at the block's time", nextCandidates([], pf([row(0x31, { confirmed: true, named: true }), row(0x32, { confirmed: true, named: false }), row(0x33, { named: true })])), [{ key: K(0x31), url: U(0x31), at: T, since: T, member: T - 30 }]);
+  eq("M17 a kept one: a block that names it moves membership alone, an answer without being named moves nothing, both move both, and the admission stays", nextCandidates([pk(0x31), pk(0x32), pk(0x33)], pf([row(0x31, { named: true }), row(0x32, { confirmed: true, named: false }), row(0x33, { confirmed: true, named: true })])),
+    [pk(0x31, { member: T - 30 }), pk(0x32), pk(0x33, { at: T, member: T - 30 })]);
+  check("M18 it leaves 24 h after the last block that named it, however well it answers, and a block that old admits nobody", keys(nextCandidates([pk(0x31, { member: T - D }), pk(0x32, { member: T - D - 1 })], pf([row(0x31, { confirmed: true }), row(0x32, { confirmed: true })]))) === "31" && nextCandidates([], pf([row(0x31, { confirmed: true, named: true })], { memberAt: T - D - 1 })) === null && nextCandidates([], pf([row(0x31, { confirmed: true, named: true })], { memberAt: undefined })) === null);
+  check("M19 order on mainnet: the longest in the pool, then rounds, then key; eight newcomers with more rounds do not take a place from eight kept ones", keys(nextCandidates(Array.from({ length: 8 }, (_, i) => pk(0x50 + i, { since: T - 9 * HOUR - (i === 7 ? 1 : 0) })), pf(Array.from({ length: 8 }, (_, i) => row(0x50 + i, { since: null })).concat(newer.map((r) => ({ ...r, named: true, since: 1 })))))) === "57 50 51 52 53 54 55 56");
   // A week of rounds: one bad round in the middle, a restart, and a dead validator.
   let list = [], t = T;
   const day = (confirm, hours = 24) => { for (let i = 0; i < hours; i++) { t += HOUR; list = nextCandidates(list, facts([row(0x61, { confirmed: confirm(0x61, i) }), row(0x62, { confirmed: confirm(0x62, i) }), row(0x63, { confirmed: confirm(0x63, i) })], t)); } };
@@ -280,7 +297,7 @@ console.log("\n[" + TAG + "] the sources");
 {
   const SRC = readFileSync(join(__dir, "witnesses.mjs"), "utf8"), AGENT = readFileSync(join(__dir, "agent.mjs"), "utf8");
   const imports = [...SRC.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]).sort().join();
-  check("A1 witnesses.mjs reads only through readSeedInfo: no fetch, no capped read of its own", /await readSeedInfo\(\{ url: origin, identity: "0x" \+ c\.key \}/.test(SRC) && !/cappedJson|nativeFetch|readJsonCapped|\bfetch\(/.test(SRC)
+  check("A1 witnesses.mjs reads only through readSeedInfo: no fetch, no capped read of its own", /await \(o\.readSeed \|\| readSeedInfo\)\(\{ url: origin, identity: "0x" \+ c\.key \}/.test(SRC) && !/cappedJson|nativeFetch|readJsonCapped|\bfetch\(/.test(SRC)
     && imports === "./public-safety.mjs,./seed-read.mjs,./status-rule.mjs", imports);
   check("A2 a witness counts only when the answer named the listed key, and its height only from its own entry", SRC.includes("if (!r.ok) row.error = r.error;\n    else if (r.identityMatch === true) {") && SRC.includes('if (r.height_source === "self") row.height = r.block;') && (SRC.match(/row\.asListed = true;/g) || []).length === 1 && (SRC.match(/row\.height = /g) || []).length === 1);
   check("A3 nothing from a witness read reaches the catalog or the observation tables", !/catalog|discoveredPeers|node_observations|peerlist:/.test(SRC.replace(/^\/\/.*$/gm, "")));
@@ -297,8 +314,8 @@ console.log("\n[" + TAG + "] the sources");
     /var roundWitnesses = await readRoundWitnesses\(publicNodeResults\);\n  latestPublicNodes = publicNodeResults;\n  latestWitnesses = roundWitnesses;\n  lastPublicObservedAt = Date\.now\(\);/.test(cycle)
     && !/await/.test(cycle.slice(cycle.indexOf("latestPublicNodes = publicNodeResults;"))), cycle.slice(0, 300));
   // What the agent does with the candidates and with the clock each round is run, not read, in round-wiring.test.mjs.
-  check("A8 the candidates are loaded before the first public round", AGENT.indexOf("witnessCandidates = createCandidateStore(sharedDb);") > 0
-    && AGENT.indexOf("witnessCandidates = createCandidateStore(sharedDb);") < AGENT.indexOf("  startPublicObservationLoop();\n  startValidatorWatchLoop();"));
+  check("A8 the candidates are loaded before the first public round", AGENT.indexOf("witnessCandidates = createCandidateStore(sharedDb, OPEN_READS ? PUBLIC_CONTEXT : null);") > 0
+    && AGENT.indexOf("witnessCandidates = createCandidateStore(sharedDb, OPEN_READS ? PUBLIC_CONTEXT : null);") < AGENT.indexOf("  startPublicObservationLoop();\n  startValidatorWatchLoop();"));
   check("A9 figures labelled as the seeds' stay the seeds': the catalog's height comparison and the validator watch's reference do not follow the witnesses",
     AGENT.includes("var networkHead = highestSeedHeight();") && !/heightTracker\.maxHeight;\n  var block = live/.test(AGENT)
     && /function seedMedianReference\(\) \{[\s\S]{0,400}latestPublicNodes[\s\S]{0,200}hs\.length >= 2/.test(AGENT) && !/function seedMedianReference\(\) \{[\s\S]{0,500}latestWitnesses/.test(AGENT));

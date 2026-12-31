@@ -324,7 +324,8 @@ function reasonPhrases(mode, n) {
 //   seedReason:   optional; seedsSufficient(seeds).reason when the caller has it, else derived here by the same rule
 //   seedsTotal, seedsAnswered: configured seeds, and those that answered /info
 //   seedHeights:  the own heights of the seeds that gave one
-//   validators:   null (none read) | { read, heights, listAgreedAt }   (candidates read this round)
+//   validators:   null (none read) | { read, heights, listAgreedAt, pool }   (candidates read this round; pool: the clocks of a network
+//                 without an agreed list, witnesses.mjs poolClocks. They are passed on and decide nothing)
 //   maxIncidentSeverity: "none" | "info" | "warning" | "critical"; publicIncidentCount: public incidents that feed status
 //   movement:     { staticSeconds, advancing, stalled, following, staticSince }   (heightMovementOf(); staticSince: "YYYY-MM-DD HH:MM:SS" UTC, or null)
 // }
@@ -455,6 +456,7 @@ export function assess(input) {
     public_seeds: { configured: pubTotal, answered: pubReachable, own_height: seedHeights.length },
     validators: v ? { read: Number.isInteger(v.read) ? v.read : 0, own_height: sorted(v.heights).length, counted: n, list_agreed_at: v.listAgreedAt || null } : null
   };
+  if (witnesses.validators && v.pool) witnesses.validators.pool = v.pool;
 
   return { status: status, risk: risk, data_quality: sufficient ? "sufficient" : "insufficient", data_quality_reason: reason, confidence: confidence,
     confidence_reason: confidenceReason, agreement: agreement, summary: summary, status_reason: statusReason, condition_reason: conditionReason,

@@ -16,6 +16,8 @@ export const ALLOWED_DISAVOWALS = [
   "DNO informs context; it does not advise, predict, score, certify, or decide action.",
   "The Demos Network Oracle observes whether attestation authority endpoints are reachable. This is infrastructure observability, not certification. The Oracle does not verify commerce claims, certify legal compliance, or recommend transactions.",
   "never a validator-quality metric",
+  // The operator's own caption under the source cards (order of 30 December 2026: exactly these words). The sentence, not the word.
+  "This is not a decentralization score.",
 ];
 
 export function stripDisavowals(text) {

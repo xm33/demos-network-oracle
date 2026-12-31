@@ -1,6 +1,6 @@
-// tools/homepage-preview/check.mjs — the homepage in a browser, fed controlled /organism and /health.
+// tools/homepage-preview/check.mjs — the homepage and /reading in a browser, fed controlled /organism and /health.
 //
-// Serves the working tree's homepage.html (byte for byte; the agent's no-JS fill is not applied here) on a local port
+// Serves the working tree's homepage.html and the /reading page built from it (byte for byte; the agent's no-JS fill is not applied here) on a local port
 // with /organism and /health answered from fixture files, opens it in headless Chromium, and asserts what the page
 // shows against the fixtures. Dev-only: it needs Playwright (install in this folder: npm install), and is not part of
 // `bun run test`. Run from the repository root:
@@ -15,20 +15,23 @@
 //   NOOC /health without on_chain_validators → "not reported", and no retained count (the digits 35 appear nowhere)
 //   WATCH the watch round's own clock is shown beside the list-read clock when the watch is observed
 import { createServer } from "node:http";
+import { seriesFixture } from "./series-fixture.mjs";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { kitAssets, SCENARIOS } from "./inputs.mjs";
+import { homeDocument } from "./fixture-pages.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, "..", "..");
-const HOME = readFileSync(join(ROOT, "homepage.html"), "utf8");
+// The first screen is on both pages and is checked on both; the six fields and everything under them are on /reading alone.
+const DOCS = { "/": homeDocument(ROOT, "/"), "/reading": homeDocument(ROOT, "/reading") };
 // W1-2: the homepage as the agent serves it to readers without JavaScript: its own markScriptOnly (sliced from the
 // agent's source) and the countdown wording. Proves the page script resets the marks, and that without a script they say so.
 const AGENT_SRC = readFileSync(join(ROOT, "src", "agent.mjs"), "utf8");
 const markScriptOnly = new Function(AGENT_SRC.slice(AGENT_SRC.indexOf("function markScriptOnly("), AGENT_SRC.indexOf("function renderHomepageNoJs(")) + "\nreturn markScriptOnly;")();
-const SERVED_HOME = markScriptOnly(HOME.replace('<span id="countdown">first read in progress</span>', '<span id="countdown">served 12:00:00 UTC · not refreshing</span>'));
-const SERVED_MARKS = (SERVED_HOME.match(/ data-nojs>shown with JavaScript</g) || []).length;
+const SERVED = Object.fromEntries(Object.entries(DOCS).map(([p, html]) => ["/served" + p, markScriptOnly(html.replace('<span id="countdown">first read in progress</span>', '<span id="countdown">served 12:00:00 UTC · not refreshing</span>'))]));
+const marksIn = (p) => (SERVED["/served" + p].match(/ data-nojs>shown with JavaScript</g) || []).length;
 const FX = join(here, "fixtures");
 const load = (n) => JSON.parse(readFileSync(join(FX, n), "utf8"));
 const { chromium } = await import("playwright");
@@ -45,13 +48,18 @@ const check = (name, cond, detail) => { if (cond) { passed++; console.log("  ok 
 let current = { organism: null, health: null };
 const server = createServer((req, res) => {
   const p = new URL(req.url, "http://x").pathname;
-  if (p === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(HOME); }
-  if (p === "/served") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(SERVED_HOME); }
+  const doc = DOCS[p] || SERVED[p];
+  if (doc) { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(doc); }
   if (ASSETS[p]) { res.writeHead(200, { "Content-Type": ASSETS[p].type }); return res.end(ASSETS[p].b); }
+  if (p === "/series") {
+    const o = current.organism;
+    if (!o) { res.writeHead(503, { "Content-Type": "application/json" }); return res.end('{"error":"unavailable"}'); }
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); return res.end(JSON.stringify(seriesFixture(new URL(req.url, "http://x").searchParams.get("window") || "24h", Date.parse(o.observed_at))));
+  }
   if (p === "/organism" || p === "/health") {
     const d = current[p.slice(1)];
     if (d === null) { res.writeHead(503, { "Content-Type": "application/json" }); return res.end('{"error":"unavailable"}'); }
-    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); return res.end(JSON.stringify(d));
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); return res.end(JSON.stringify({ context: "demos-testnet", ...d }));   // the captures are older than the field
   }
   res.writeHead(404); res.end();
 });
@@ -59,13 +67,23 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const BASE = "http://127.0.0.1:" + server.address().port;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
-async function render(organism, health, { width = 1280, shot = null, reduced = false } = {}) {
+// Captures keep their historical observation clocks. Rebase the browser before the first script runs, so tests
+// exercise the fixture's published age rather than treating every historical capture as months old.
+async function installFixtureClock(page, organism = current.organism) {
+  const at = Date.parse(organism && organism.observed_at);
+  const age = organism && typeof organism.staleness_seconds === "number" && Number.isFinite(organism.staleness_seconds) ? Math.max(0, organism.staleness_seconds) : 0;
+  await page.clock.install({ time: new Date(Number.isFinite(at) ? at + age * 1000 : Date.UTC(2026, 9, 21, 7, 27, 39)) });
+}
+const ageText = (seconds) => seconds < 60 ? Math.floor(seconds) + " s" : seconds < 3600 ? Math.floor(seconds / 60) + " min" : Math.floor(seconds / 3600) + " h";
+async function render(organism, health, { width = 1280, shot = null, reduced = false, path = "/reading" } = {}) {
   current = { organism, health };
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: reduced ? "reduce" : "no-preference" });
-  const failedAssets = [], external = [];
+  await installFixtureClock(page, organism);
+  const failedAssets = [], external = [], errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
   page.on("response", (r) => { const u = new URL(r.url()); if (u.pathname.startsWith("/assets/") && r.status() !== 200) failedAssets.push(u.pathname + " " + r.status()); });
   page.on("request", (r) => { const u = new URL(r.url()); if (u.host !== new URL(BASE).host && u.protocol.startsWith("http")) external.push(u.host); });
-  await page.goto(BASE + "/");
+  await page.goto(BASE + path);
   await page.waitForFunction(() => document.getElementById("panel").dataset.state !== "pending", null, { timeout: 10000 });
   await page.waitForTimeout(150);
   const out = await page.evaluate(() => {
@@ -88,38 +106,57 @@ async function render(organism, health, { width = 1280, shot = null, reduced = f
         return { tag: d.tagName.toLowerCase(), open: d.open, status: t("x-status"), wstatus: t("xw-status"), seeds: t("x-seeds"), at: { reading: t("x-at-reading"), list: t("x-at-list"), check: t("x-at-check") }, listSrc: t("x-src-list"),
           why: Object.fromEntries([...d.querySelectorAll("[data-why]")].map((n) => [n.dataset.why, n.textContent])), whyv: Object.fromEntries([...d.querySelectorAll("[data-whyv]")].map((n) => [n.dataset.whyv, n.textContent])),
           cardSubs: Object.fromEntries([...document.querySelectorAll("#cards [data-card]")].filter((c) => c.querySelector(".s")).map((c) => [c.dataset.card, c.querySelector(".s").textContent])),
-          live: /LIVE is the age of DNO's last completed observation, not the network's state\./.test(d.textContent), summaryInside: !!d.querySelector("#summary") }; })(),
+          live: /LIVE is the age of DNO's last completed observation, not the network's state\./.test(d.textContent), summaryInside: !!d.querySelector("#summary"), summaryLink: !!d.querySelector('a[href="#summary"]') }; })(),
       cards: { trend: card("trend"), risk: card("risk"), confidence: card("confidence"), data_quality: card("data_quality") },
-      vwcap: t("vw-cap"), vnActive: t("vn-active"), plValidators: t("pl-validators"), growthHidden: document.getElementById("vw-growth").hidden,
+      vwcap: t("vw-cap"), vnActive: t("vn-active"), plValidators: t("pl-validators"), growthHidden: (document.getElementById("vw-growth") || { hidden: null }).hidden,
       body: document.body.innerText, scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth,
       // V7 first screen
-      summary: t("summary"), obsAt: t("obs-at"), apiV: t("api-v"), head: (document.querySelector(".panel-head .rkick") || {}).textContent || "",
+      summary: t("summary"), obsAt: t("obs-at"), apiV: t("api-v"), head: (document.querySelector(".k-hero-kicker") || {}).textContent || "",
+      principal: (() => { const s = document.getElementById("summary"), st = document.getElementById("band-status"), at = document.getElementById("obs-at");
+        if (!s || !st || !at) return null;
+        const r = s.getBoundingClientRect(), cs = getComputedStyle(s);
+        return { unique: document.querySelectorAll("#summary").length === 1, visible: r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && !s.closest("details:not([open])"),
+          ordered: st.getBoundingClientRect().bottom <= r.top + 1 && at.getBoundingClientRect().bottom <= r.top + 1 }; })(),
       cardOrder: [...document.querySelectorAll("#cards > [data-card]")].map((c) => c.dataset.card),
       ra: card("reading_agreement"), ctxCap: shown("ctx-cap") ? t("ctx-cap") : null,
       why: shown("whybox") ? { q: t("why-q"), a: t("why-a") } : null,
-      h1: (document.querySelector("#hero-title") || {}).textContent || "", h1Img: !!document.querySelector("#hero-title img, #hero-title svg"),
+      h1: (document.querySelector("main h1") || {}).textContent || "", h1Img: !!document.querySelector("main h1 img, main h1 svg"), h1s: document.querySelectorAll("h1").length,
       live: { state: (document.getElementById("live") || { dataset: {} }).dataset.state, text: t("live-text"), label: (document.getElementById("live") || { getAttribute: () => null }).getAttribute("aria-label"), ariaLive: (document.getElementById("live") || { getAttribute: () => null }).getAttribute("aria-live") },
       statusChange: document.getElementById("status-change") ? t("status-change") : null,
       sweepShown: !!document.getElementById("sweep-fill") && getComputedStyle(document.getElementById("sweep-fill")).display !== "none",
-      heroBg: document.querySelector(".hero .sky") ? getComputedStyle(document.querySelector(".hero .sky")).backgroundImage : "",
+      heroBg: document.querySelector(".k-hero-bg") ? getComputedStyle(document.querySelector(".k-hero-bg")).backgroundImage : "",
       // V7 sections below the reading
-      sections: [...document.querySelectorAll("main > section")].map((x) => x.id),
+      sections: [...document.querySelectorAll("main section[id]")].filter((x) => !x.parentElement.closest("section")).map((x) => x.id),
+      // What a reader meets between the end of New to Demos and the footer: text, or anything drawn.
+      afterLast: (() => { const a = document.getElementById("about-demos"), f = document.querySelector("footer"); if (!a || !f) return null;
+        const out = []; for (const n of document.body.querySelectorAll("*")) if (!a.contains(n) && !n.contains(a) && !n.closest("footer") && !["SCRIPT", "STYLE", "TEMPLATE"].includes(n.tagName) && (a.compareDocumentPosition(n) & 4) && (n.compareDocumentPosition(f) & 4) && n.checkVisibility() && n.getBoundingClientRect().height > 0) out.push(n.tagName.toLowerCase() + "#" + n.id);
+        const gap = Math.round(f.getBoundingClientRect().top - a.getBoundingClientRect().bottom); if (gap > 90) out.push("gap " + gap + " px"); return out.join(" "); })(),
       wit: { n: t("wit-n"), read: t("wit-read"), own: t("wit-own"), counted: t("wit-counted") },
       branchOn: [...document.querySelectorAll("#branch li")].filter((li) => li.dataset.on === "true").map((li) => li.dataset.mode),
       // Contained: nothing inside a card or panel extends past its box (a page-width check cannot see this).
-      spill: [...document.querySelectorAll(".panel .panel-head, .twin-p, .pop4 > div, .persp-c, .branch li, .panel .cards > div, .band .tile, .bstat, .explain .xsrc > div, .explain .xwhy li")].flatMap((box) => {
+      spill: [...document.querySelectorAll(".panel .panel-head, .reading-main, .observation-controls, .validator-figures .tile, .twin-p, .pop4 > div, .persp-c, .branch li, .panel .cards > div, .band .tile, .bstat, .explain .xsrc > div, .explain .xwhy li")].flatMap((box) => {
         const b = box.getBoundingClientRect();
         return [...box.querySelectorAll("*")].filter((n) => { if (n.closest(".nodes") && box.querySelector(".nodes")) return false; const r = n.getBoundingClientRect(); return r.width > 0 && (r.right > b.right + 1 || r.left < b.left - 1); })
           .slice(0, 1).map((n) => (box.id || box.className) + " > " + n.tagName.toLowerCase() + "." + n.className);
       }),
-      // Each item of the reading's meta line (its clock, the countdown, the API version) set on one line: "20 / s" split across lines reads as two values.
-      metaSplit: [...document.querySelectorAll(".panel-head .meta > span:not(.sep)")].filter((s) => new Set([...s.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.bottom))).size > 1).map((s) => s.textContent),
+      // The longer observation clock may wrap deliberately. Every text fragment must remain visible and inside the
+      // reading panel, at a legible size; the short live countdown still has to occupy one unbroken line.
+      metaIssues: ["obs-at", "countdown", ...(document.getElementById("full-reading") ? ["api-v"] : [])].flatMap((id) => { const s = document.getElementById(id), panel = s && s.closest("#panel, .panel--detail");
+        if (!s || !panel) return [id + " missing"];
+        const range = document.createRange(); range.selectNodeContents(s);
+        const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0), b = panel.getBoundingClientRect(), cs = getComputedStyle(s);
+        return !s.textContent.trim() || !rects.length || parseFloat(cs.fontSize) < 12 || cs.visibility === "hidden" || cs.display === "none" || cs.textOverflow === "ellipsis" || rects.some((r) => r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1) ? [id + ": " + s.textContent] : []; }),
+      countdownNoWrap: (() => { const s = document.getElementById("countdown"); if (!s) return false;
+        const range = document.createRange(); range.selectNodeContents(s);
+        const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+        return /^next in \d+ s$/.test(s.textContent) && getComputedStyle(s).whiteSpace === "nowrap"
+          && rects.length > 0 && rects.every((r) => Math.abs(r.top - rects[0].top) < 1); })(),
       seedsAt: t("seeds-at"), seedsAnswered: t("gc-answered"),
       pop4: { oc: t("p4-oc"), ocAt: t("p4-oc-at"), cat: t("p4-cat"), catAt: t("p4-cat-at"), rounds: t("p4-rounds"), move: t("p4-move"), roundsAt: t("p4-rounds-at") } };
   });
   if (shot) await page.screenshot({ path: shot, fullPage: /-full\.png$/.test(shot) });
   await page.close();
-  out.failedAssets = failedAssets; out.external = [...new Set(external)];
+  out.errors = errors; out.failedAssets = failedAssets; out.external = [...new Set(external)];
   return out;
 }
 
@@ -145,14 +182,16 @@ for (const [name, [, hf]] of Object.entries(scen)) {
 console.log("\n[HOMEPAGE_PREVIEW] each scenario: values and reasons are /organism's");
 for (const [name, [of, hf]] of Object.entries(scen)) {
   const o = load(of), h = load(hf);
-  const r = await render(o, h);
+  const r = await render(o, h), f = await render(o, h, { path: "/" });
+  check(`${name}: neither page has a script error: each asks only for what it holds`, r.errors.length === 0 && f.errors.length === 0, r.errors.concat(f.errors).join("; "));
+  check(`${name}: the homepage's status word is /organism.status too`, f.band.status === String(o.status), f.band.status);
   check(`${name}: status word is /organism.status`, r.status === String(o.status).toUpperCase(), r.status);
   for (const k of ["trend", "risk", "confidence", "data_quality"]) check(`${name}: ${k} card value is /organism.${k}`, r.cards[k] && r.cards[k].val === String(o[k]), JSON.stringify(r.cards[k]));
   const rf = Array.isArray(o.risk_factors) ? o.risk_factors.join(" · ") : "";
   check(`${name}: risk reason is /organism.risk_factors`, r.cards.risk.sub === rf, r.cards.risk.sub);
   check(`${name}: confidence reason is /organism.confidence_reason`, r.cards.confidence.sub === (o.confidence_reason || ""), r.cards.confidence.sub);
-  check(`${name}: no 35 on the page unless a fixture field says 35`, /\b35\b/.test(JSON.stringify([o, h])) || !/\b35\b/.test(r.body), (r.body.match(/.{30}\b35\b.{30}/) || [])[0]);
-  check(`${name}: no horizontal overflow at 1280`, r.scrollW <= r.innerW, r.scrollW);
+  check(`${name}: no 35 on either page unless a fixture field says 35`, /\b35\b/.test(JSON.stringify([o, h])) || !/\b35\b/.test(r.body + f.body), ((r.body + f.body).match(/.{30}\b35\b.{30}/) || [])[0]);
+  check(`${name}: no horizontal overflow at 1280 on either page`, r.scrollW <= r.innerW && f.scrollW <= f.innerW, r.scrollW + " " + f.scrollW);
 }
 
 console.log("\n[HOMEPAGE_PREVIEW] ADJ: adjacent cycles with identical labels are not one observation");
@@ -162,8 +201,8 @@ console.log("\n[HOMEPAGE_PREVIEW] ADJ: adjacent cycles with identical labels are
   const h2 = JSON.parse(JSON.stringify(h));
   h2.observed_at = new Date(Date.parse(o.observed_at) - 20000).toISOString();
   h2.risk_factors = ["RISK FROM ANOTHER ROUND"]; h2.confidence_reason = "CONFIDENCE FROM ANOTHER ROUND";
-  const r = await render(o, h2);
-  check("ADJ1 the reasons shown are /organism's, not /health's", !r.body.includes("ANOTHER ROUND") && r.cards.risk.sub === (o.risk_factors || []).join(" · "), r.cards.risk.sub + " | " + r.cards.confidence.sub);
+  const r = await render(o, h2), f = await render(o, h2, { path: "/" });
+  check("ADJ1 the reasons shown are /organism's, not /health's, on both pages", !(r.body + f.body).includes("ANOTHER ROUND") && r.cards.risk.sub === (o.risk_factors || []).join(" · "), r.cards.risk.sub + " | " + r.cards.confidence.sub);
   check("ADJ2 the seeds line is built from /organism alone (no 'k of N configured seeds answered' from /health)", !/of \d configured seeds answered/.test(r.seeds), r.seeds);
   const same = await render(o, h);
   check("ADJ3 with equal observed_at the seeds line may carry /health's seed detail", /configured seeds/.test(same.seeds), same.seeds);
@@ -183,10 +222,10 @@ console.log("\n[HOMEPAGE_PREVIEW] NOOC: a /health without on_chain_validators re
 {
   const o = load(scen.seeds_only[0]), h = JSON.parse(JSON.stringify(load(scen.seeds_only[1])));
   delete h.on_chain_validators; delete h.validator_watch;
-  const r = await render(o, h);
+  const r = await render(o, h), f = await render(o, h, { path: "/" });
   check("NOOC1 the band's on-chain and answered tiles say not reported, with no clock", r.band.onchain.v === "not reported" && r.band.onchain.s === "" && r.band.answered.v === "not reported" && r.band.answered.s === "", JSON.stringify([r.band.onchain, r.band.answered]));
   check("NOOC2 the ACTIVE rung has no number", r.vnActive.trim() === "not reported", r.vnActive);
-  check("NOOC3 no 35 anywhere, no 'one read'", !/\b35\b/.test(r.body) && !/\bone read\b/i.test(r.body), (r.body.match(/.{30}(\b35\b|\bone read\b).{30}/i) || [])[0]);
+  check("NOOC3 no 35 anywhere on either page, no 'one read'", !/\b35\b/.test(r.body + f.body) && !/\bone read\b/i.test(r.body + f.body), ((r.body + f.body).match(/.{30}(\b35\b|\bone read\b).{30}/i) || [])[0]);
   check("NOOC4 the caption says why", /does not publish on_chain_validators/.test(r.vwcap), r.vwcap);
   check("NOOC5 the growth box is hidden", r.growthHidden === true);
 }
@@ -229,7 +268,7 @@ console.log("\n[HOMEPAGE_PREVIEW] MIX: /organism and /health from rounds of diff
   }
 }
 
-console.log("\n[HOMEPAGE_PREVIEW] V7: the first screen shows the reading's own fields, in the locked layout");
+console.log("\n[HOMEPAGE_PREVIEW] V7: the Stage 1 opening shows the reading's own fields and principal reason");
 {
   const TONE = { status: { stable: "ok", degraded: "warn", unstable: "bad", unknown: "unknown" }, risk: { low: "ok", elevated: "warn", high: "bad" } };
   // The band, worked out here from the fixture fields (not from home-cycle.mjs): what each tile must show.
@@ -247,27 +286,26 @@ console.log("\n[HOMEPAGE_PREVIEW] V7: the first screen shows the reading's own f
   };
   for (const [name, [of, hf]] of Object.entries(scen)) {
     const o = load(of), h = load(hf);
-    const r = await render(o, h, { width: 1440, shot: SHOTS ? join(SHOTS, name + "-1440.png") : null });
-    check(`V1 ${name}: the summary is /organism.summary, verbatim`, r.summary === o.summary, r.summary);
-    check(`V2 ${name}: the observation's own clock and API version`, r.obsAt === "read " + o.observed_at.slice(11, 19) + " UTC" && r.apiV === o.api_version, r.obsAt + " | " + r.apiV);
-    check(`V3 ${name}: the reading names its network`, /Demos public testnet/.test(r.head), r.head);
-    check(`V4 ${name}: six cards in the locked order`, JSON.stringify(r.cardOrder) === JSON.stringify(["status", "confidence", "risk", "data_quality", "reading_agreement", "trend"]), r.cardOrder.join(","));
+    const r = await render(o, h, { width: 1440, shot: SHOTS ? join(SHOTS, name + "-1440.png") : null }), f = await render(o, h, { width: 1440, path: "/" });
+    check(`V1 ${name}: the summary is /organism.summary, verbatim, visible once, under the state and its observation clock, on both pages`, [r, f].every((x) => x.summary === o.summary && x.principal?.unique && x.principal.visible && x.principal.ordered), r.summary + " | " + JSON.stringify(r.principal));
+    check(`V2 ${name}: the observation's own absolute clock, advancing age and API version`, f.obsAt === r.obsAt && r.obsAt === "Observed " + o.observed_at.slice(11, 19) + "\u00a0UTC · " + ageText(Math.max(0, o.staleness_seconds || 0)).replace(/ /g, "\u00a0") + "\u00a0ago" && r.apiV === o.api_version, r.obsAt + " | " + r.apiV);
+    check(`V3 ${name}: the reading names its network on both pages`, /Demos Testnet/.test(r.head) && /Demos Testnet/.test(f.head), r.head + " | " + f.head);
+    check(`V4 ${name}: the six API fields retain their order`, JSON.stringify(r.cardOrder) === JSON.stringify(["status", "confidence", "risk", "data_quality", "reading_agreement", "trend"]), r.cardOrder.join(","));
     check(`V5 ${name}: the agreement card is /organism.agreement with its reason`, !!r.ra && r.ra.val === String(o.agreement) && r.ra.sub === (o.agreement_reason || ""), JSON.stringify(r.ra));
     const x = expectBand(o, h), got = { median: r.band.median.v, seeds: r.band.seeds.v, seedsS: r.band.seeds.s, onchain: r.band.onchain.v, onchainS: r.band.onchain.s, answered: r.band.answered.v, answeredS: r.band.answered.s };
     check(`V6 ${name}: the band's four tiles are the published fields, each on its own clock`, Object.keys(got).every((k) => got[k] === x[k]), JSON.stringify(got) + " want " + JSON.stringify(x));
     check(`V6b ${name}: the on-chain and answered tiles say what the validators section says, word for word`, r.band.onchain.v.replace(/ ACTIVE$/, "") === r.vnActive.trim() && r.band.answered.v === r.vnAnswered.trim(), r.band.onchain.v + " / " + r.vnActive + " | " + r.band.answered.v + " / " + r.vnAnswered);
-    check(`V6c ${name}: the band's status is /organism.status, the same tone as the status card`, r.band.status === String(o.status) && r.band.shown === "capitalize" && r.band.tone === (TONE.status[o.status] || "neutral"), JSON.stringify([r.band.status, r.band.shown, r.band.tone]));
+    check(`V6c ${name}: the band's status is /organism.status, the same tone as the status card, on both pages`, f.band.status === r.band.status && f.band.tone === r.band.tone && f.band.shown === r.band.shown && r.band.status === String(o.status) && r.band.shown === "uppercase" && r.band.tone === (TONE.status[o.status] || "neutral"), JSON.stringify([r.band.status, r.band.shown, r.band.tone]));
     check(`V6d ${name}: the line under the band names both figures only when both are counts, and links to the validators section`,
       (x.both ? r.band.between === fmt(x.both[0]) + " and " + fmt(x.both[1]) + " are two observations on their own clocks. Neither shows how many validators are online." : r.band.between === "Neither validator figure shows how many validators are online.")
-      && r.band.link === (x.active !== null ? "How the " + fmt(x.active) + " split" : "Validators on chain") && r.band.href === "#validators", r.band.between + " | " + r.band.link);
+      && r.band.link === "How these figures are read" && r.band.href === "/methodology#validators", r.band.between + " | " + r.band.link);
     const counted = o.witnesses && o.witnesses.validators && o.witnesses.validators.counted > 0;
-    // R2: Explain this reading holds every reason the earlier layout showed on the cards (reason retention), the summary,
-    // the status, each figure's clock and the seeds line in full; the seeds line under the band shows only when not calm;
-    // the banner and its detail show only for an insufficient reading.
+    // R2: Explain retains each field's reason, status, source clocks and the full seeds line. The principal summary is
+    // visible above the fold rather than collapsed, and Explain links back to it. Insufficiency retains its full detail.
     const ex = r.explain || {}, FALLBACK = (k) => (k === "risk" ? "No risk factors are listed in this reading." : "No reason is published for this value in this reading.");
     check(`EX1 ${name}: every field's reason is in Explain, the card's own text where it has one (nothing lost from the earlier layout)`,
       !!r.explain && Object.keys(ex.cardSubs || {}).length === 5 && Object.entries(ex.cardSubs).every(([k, sub]) => ex.why[k] === (sub.trim() ? sub : FALLBACK(k)))
-      && ex.whyv.risk === String(o.risk) && ex.whyv.reading_agreement === String(o.agreement) && ex.status === String(o.status) && ex.wstatus === String(o.status) && ex.summaryInside, JSON.stringify(ex.why) + " | cards " + JSON.stringify(ex.cardSubs));
+      && ex.whyv.risk === String(o.risk) && ex.whyv.reading_agreement === String(o.agreement) && ex.status === String(o.status) && ex.wstatus === String(o.status) && !ex.summaryInside && ex.summaryLink && r.principal?.visible, JSON.stringify(ex.why) + " | cards " + JSON.stringify(ex.cardSubs));
     const hh = (iso) => (iso ? iso.slice(11, 19) + " UTC" : null), ocx = h.on_chain_validators || {}, wx = h.validator_watch || {};
     check(`EX2 ${name}: Explain is a native <details>, closed at first, with each figure's own clock`, ex.tag === "details" && ex.open === false
       && ex.at.reading === "read " + hh(o.observed_at) && ex.at.list === (ocx.observed_at ? "read " + hh(ocx.observed_at) : "not reported") && ex.at.check === (wx.round_at ? "round " + hh(wx.round_at) : wx.state === "disabled" ? "turned off on this server" : "not reported") && ex.live, JSON.stringify(ex.at));
@@ -286,13 +324,13 @@ console.log("\n[HOMEPAGE_PREVIEW] V7: the first screen shows the reading's own f
     const ws = o.witnesses || {}, okSeeds = (h.publicNodes || []).filter((n) => n.ok).length, calm = ws.mode === "seeds_only" && String(o.agreement) === "strong" && okSeeds === (ws.public_seeds || {}).own_height && !o.active_incidents && (o.height_static_seconds || 0) < 300 && o.data_quality === "sufficient";
     check(`EX3 ${name}: the seeds line under the band is ${calm ? "left out (calm)" : "shown"}, and Explain carries it in full`, r.seedsHidden === calm && ex.seeds === r.seeds && ex.seeds.length > 20, r.seedsHidden + " | " + ex.seeds);
     const insufficient = o.data_quality === "insufficient";
-    check(`EX4 ${name}: the approved banner and its detail in Explain show iff the reading is insufficient`,
-      insufficient ? r.insuff === "DNO could not form a sufficient reading from public sources this time, so the status is unknown." && /Peer-listed identities do not enter status\./.test(r.xInsuff || "") : r.insuff === null && r.xInsuff === null, r.insuff + " | " + r.xInsuff);
+    check(`EX4 ${name}: insufficiency uses the visible published summary, with the full peer-list exclusion detail iff insufficient`,
+      r.insuff === null && r.summary === o.summary && r.principal?.visible && (insufficient ? /Peer-listed identities do not enter status\./.test(r.xInsuff || "") : r.xInsuff === null), r.summary + " | " + r.xInsuff);
     check(`V7 ${name}: the witnesses caption appears iff validators were counted, and says they are not the population`, counted ? /not the total validator population/.test(r.ctxCap || "") : r.ctxCap === null, r.ctxCap);
     const differ = TONE.status[o.status] !== TONE.risk[o.risk];
     check(`V8 ${name}: the why-box appears iff status and risk tones differ, and quotes every risk factor`, differ ? !!r.why && r.why.q.includes(o.status) && r.why.q.includes(o.risk) && (o.risk_factors || []).every((f) => r.why.a.includes(f)) : r.why === null, JSON.stringify(r.why).slice(0, 200));
-    check(`V9 ${name}: the hero is 'Observe. Explain.' in type, no mark inside the heading`, r.h1.replace(/\s+/g, " ").trim() === "Observe. Explain." && !r.h1Img, r.h1);
-    check(`V10 ${name}: the background artwork and every asset load (no 404), and nothing is fetched from another host`, r.failedAssets.length === 0 && r.external.length === 0 && /dno-planet-[0-9a-f]{8}\.(avif|webp|jpg)/.test(r.heroBg), r.failedAssets.concat(r.external).join(" ") || r.heroBg.slice(0, 120));
+    check(`V9 ${name}: the hero is 'Observe. Explain.' in type, no mark inside the heading; /reading's one heading is its title`, f.h1.replace(/\s+/g, " ").trim() === "Observe. Explain." && !f.h1Img && r.h1.trim() === "The full reading, field by field" && !r.h1Img && f.h1s === 1 && r.h1s === 1, f.h1 + " | " + r.h1);
+    check(`V10 ${name}: the background artwork and every asset load (no 404), and neither page fetches from another host`, [r, f].every((x) => x.failedAssets.length === 0 && x.external.length === 0) && /dno-planet-[0-9a-f]{8}\.(avif|webp|jpg)/.test(f.heroBg), r.failedAssets.concat(r.external, f.failedAssets, f.external).join(" ") || f.heroBg.slice(0, 120));
   }
   // The panel's agreement is the reading's even when /health (same observation) says otherwise in its own object.
   const o = load(scen.seeds_only[0]), h = JSON.parse(JSON.stringify(load(scen.seeds_only[1])));
@@ -300,29 +338,34 @@ console.log("\n[HOMEPAGE_PREVIEW] V7: the first screen shows the reading's own f
   const r = await render(o, h);
   check("V11 the first-screen agreement card ignores /health.agreement (the Agreement section shows /health's, on its own clock)", !!r.ra && r.ra.val === String(o.agreement), r.ra && r.ra.val);
   // Widths: no horizontal scroll at the review widths (960: the narrowest at which the seeds table is a table, not cards); phone screenshots for the record.
-  for (const width of [390, 768, 960, 1280, 1440, 1920]) {
-    const rr = await render(load(scen.seed_and_validators[0]), load(scen.seed_and_validators[1]), { width, shot: SHOTS && (width === 390 || width === 1440) ? join(SHOTS, "seed_and_validators-" + width + "-full.png") : null });
-    check(`V12 no horizontal overflow at ${width}`, rr.scrollW <= rr.innerW, rr.scrollW + " > " + rr.innerW);
-    check(`V12b nothing spills out of its card or panel at ${width}`, rr.spill.length === 0, rr.spill.join("; "));
-    check(`V12c the reading's clock, countdown and API version each stay on one line at ${width}`, rr.metaSplit.length === 0, rr.metaSplit.join(" | "));
+  for (const path of ["/", "/reading"]) for (const width of [390, 768, 960, 1280, 1440, 1920]) {
+    const rr = await render(load(scen.seed_and_validators[0]), load(scen.seed_and_validators[1]), { width, path, shot: SHOTS && (width === 390 || width === 1440) ? join(SHOTS, (path === "/" ? "home" : "reading") + "-seed_and_validators-" + width + "-full.png") : null });
+    check(`V12 ${path} no horizontal overflow at ${width}`, rr.scrollW <= rr.innerW, rr.scrollW + " > " + rr.innerW);
+    check(`V12b ${path} nothing spills out of its card or panel at ${width}`, rr.spill.length === 0, rr.spill.join("; "));
+    check(`V12c ${path} the reading's clock and API version are legible and unclipped; next-in countdown stays unbroken at ${width}`, rr.metaIssues.length === 0 && rr.countdownNoWrap, rr.metaIssues.join(" | ") || "countdown nowrap: " + rr.countdownNoWrap);
   }
   // Freshness: LIVE only under the rule (staleness ≤ 300 s); a stale reading never shows LIVE.
   const stale = JSON.parse(JSON.stringify(o)); stale.staleness_seconds = 301;
-  const rs = await render(stale, load(scen.seeds_only[1]));
-  check("V13 a reading older than 300 s shows no LIVE", rs.live.state !== "live" && !/^LIVE\b/.test(rs.live.text), JSON.stringify(rs.live));
-  const rf = await render(o, load(scen.seeds_only[1]));
-  check("V14 a fresh reading shows LIVE with its age", rf.live.state === "live" && /^LIVE · \d+ s$/.test(rf.live.text), JSON.stringify(rf.live));
+  for (const path of ["/", "/reading"]) {
+    const rs = await render(stale, load(scen.seeds_only[1]), { path });
+    check(`V13 ${path} a reading older than 300 s shows no LIVE`, rs.live.state !== "live" && !/^LIVE\b/.test(rs.live.text), JSON.stringify(rs.live));
+    const rf = await render(o, load(scen.seeds_only[1]), { path });
+    check(`V14 ${path} a fresh reading shows LIVE with its age`, rf.live.state === "live" && /^LIVE · \d+ s$/.test(rf.live.text), JSON.stringify(rf.live));
+  }
   const rm = await render(o, load(scen.seeds_only[1]), { reduced: true });
   check("V15 reduced motion stops the sweep", rm.sweepShown === false);
 }
 
-console.log("\n[HOMEPAGE_PREVIEW] S: the sections below the reading, in the locked order, each from its own source");
+console.log("\n[HOMEPAGE_PREVIEW] S: reading, records and retained evidence, each from its own source");
 {
   const fmt = (n) => n.toLocaleString("en-US");
   for (const [name, [of, hf]] of Object.entries(scen)) {
-    const o = load(of), h = load(hf), r = await render(o, h), w = o.witnesses || {}, v = w.validators;
-    const ORDER = ["this-cycle", "sources-now", "populations", "validators", "formed", "agreement", "find-node", "last-24h", "incidents", "perspectives", "api", "limits"];
-    check(`S1 ${name}: sections in the locked order (hero, reading, then 01–07 with their detail sections)`, JSON.stringify(r.sections.filter(Boolean)) === JSON.stringify(ORDER), r.sections.filter(Boolean).join(","));
+    const o = load(of), h = load(hf), r = await render(o, h), f = await render(o, h, { path: "/" }), w = o.witnesses || {}, v = w.validators;
+    // LOCK-SECTION-ORDER: the homepage is the locked design's sections and ends where it ends; the full reading's sections keep their order on /reading.
+    const LOCK = ["this-cycle", "orbit-section", "counts", "sources-signal", "graphs", "records", "agent-commerce", "about-demos"];
+    const FULL = ["this-cycle", "reading-detail", "sources-now", "populations", "validators", "formed", "agreement", "find-node", "last-24h", "perspectives", "api", "limits"];
+    check(`S1 LOCK-SECTION-ORDER ${name}: the homepage holds the locked sections in the locked order and nothing between New to Demos and the footer`, JSON.stringify(f.sections.filter(Boolean)) === JSON.stringify(LOCK) && f.afterLast === "", f.sections.filter(Boolean).join(",") + " | after: " + f.afterLast);
+    check(`S1b ${name}: all retained evidence, lookup and limits stand on /reading, in their order`, JSON.stringify(r.sections.filter(Boolean)) === JSON.stringify(FULL), r.sections.filter(Boolean).join(","));
     check(`S2 ${name}: witness counts are /organism.witnesses.validators (read, own height, counted)`, v ? r.wit.read === fmt(v.read) && r.wit.own === fmt(v.own_height) && r.wit.counted === fmt(v.counted) : r.wit.read === "none read" && r.wit.counted === "0", JSON.stringify(r.wit));
     check(`S3 ${name}: witnesses are said to be unused when two seeds decide`, w.mode === "seeds_only" ? /not used this round/.test(r.wit.n) : !/not used/.test(r.wit.n), r.wit.n);
     check(`S4 ${name}: the branch figure marks exactly the path this reading took`, r.branchOn.length === 1 && r.branchOn[0].split(" ").includes(w.mode), r.branchOn.join("|"));
@@ -339,27 +382,29 @@ console.log("\n[HOMEPAGE_PREVIEW] FAIL: a failed /organism read is said as a fai
 {
   const r = await render(null, load(scen.seeds_only[1]));
   check("F1 status unknown, 'failure to read, not an observation about the network', said under the band (never hidden as calm)", r.status === "UNKNOWN" && /failure to read/.test(r.seeds) && r.seedsHidden === false, r.seeds);
+  const f = await render(null, load(scen.seeds_only[1]), { path: "/" });
+  check("F1b the homepage says the same in the place of the reason", f.band.status === "unknown" && /failure to read, not an observation about the network/.test(f.summary) && f.principal?.visible, f.band.status + " | " + f.summary);
 }
 
 console.log("\n[HOMEPAGE_PREVIEW] CF: the LIVE pill's name says the age in words; a status change is said once");
-{
+for (const path of ["/", "/reading"]) {
   const o = load(scen.seeds_only[0]), h = load(scen.seeds_only[1]);
-  const rf = await render(o, h), sec = (rf.live.text.match(/^LIVE · (\d+) s$/) || [])[1];
-  check("CF1 a fresh reading: the pill is named 'LIVE: the last completed public observation is N seconds old', N its own digits; no aria-live on it",
-    sec !== undefined && rf.live.label === `LIVE: the last completed public observation is ${sec} ${sec === "1" ? "second" : "seconds"} old` && rf.live.ariaLive === null, JSON.stringify(rf.live));
+  const rf = await render(o, h, { path }), sec = (rf.live.text.match(/^LIVE · (\d+) s$/) || [])[1];
+  check(path + " CF1 a fresh pill's name matches its age and scopes freshness to this observation, with no ticking aria-live",
+    sec !== undefined && rf.live.label === `The last completed public observation is ${sec} s old. Freshness describes this observation, not the network's state.` && rf.live.ariaLive === null, JSON.stringify(rf.live));
   const stale = JSON.parse(JSON.stringify(o)); stale.staleness_seconds = 420;
-  const rs = await render(stale, h);
-  check("CF2 a stale reading: 'STALE: … is 7 minutes old'", rs.live.text === "STALE · 7 min" && rs.live.label === "STALE: the last completed public observation is 7 minutes old", JSON.stringify(rs.live));
-  const rd = await render(null, h);
-  check("CF3 a failed read: 'OFFLINE: this page could not read the age of the last completed public observation'", rd.live.text === "OFFLINE" && rd.live.label === "OFFLINE: this page could not read the age of the last completed public observation", JSON.stringify(rd.live));
-  check("CF4 the page has its hidden status region, and nothing is said in it on the first reading", rf.statusChange === "" && rs.statusChange === "" && rd.statusChange === "", JSON.stringify([rf.statusChange, rs.statusChange, rd.statusChange]));
+  const rs = await render(stale, h, { path });
+  check(path + " CF2 a stale reading names its age and says it is no longer current", rs.live.text === "STALE · 7 min" && rs.live.label === "The public observation is 7 min old and is no longer current.", JSON.stringify(rs.live));
+  const rd = await render(null, h, { path });
+  check(path + " CF3 a failed first read says NOT READ and that no snapshot is available", rd.live.text === "NOT READ" && rd.live.label === "This page could not read a public observation; no snapshot is available.", JSON.stringify(rd.live));
+  check(path + " CF4 the page has its hidden status region, and nothing is said in it on the first reading", rf.statusChange === "" && rs.statusChange === "" && rd.statusChange === "", JSON.stringify([rf.statusChange, rs.statusChange, rd.statusChange]));
   // One page across four reads (the page's own 20 s schedule, run on a fake clock): same status, a change, a failed read, a change back.
   current = { organism: o, health: h };
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  await page.clock.install();
-  await page.goto(BASE + "/");
+  await installFixtureClock(page, o);
+  await page.goto(BASE + path);
   const said = () => page.evaluate(() => { const n = document.getElementById("status-change"); return n ? n.textContent : null; });   // missing: null, a failed check, not a crash
-  const st = () => page.evaluate(() => document.getElementById("status-value").textContent);
+  const st = () => page.evaluate(() => (document.getElementById("status-value") || document.getElementById("band-status")).textContent.replace(/^Was /, "").toUpperCase());   // the homepage's pill says "Was" once the kept observation is old
   const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
   const next = async (org) => { current = { organism: org, health: h }; await page.clock.runFor(20500); await new Promise((r) => setTimeout(r, 1200)); };
   const reached = [];
@@ -370,46 +415,54 @@ console.log("\n[HOMEPAGE_PREVIEW] CF: the LIVE pill's name says the age in words
   const deg = JSON.parse(JSON.stringify(o)); deg.status = "degraded";
   await next(deg); reached.push(await until(async () => (await st()) === "DEGRADED"));
   const s2 = await said();
-  // Failed reads: the page keeps the last reading for 300 s, then shows UNKNOWN (no reading). Run the clock past that.
+  // Failed reads retain the six API fields as a labeled snapshot. After 300 s its main label says Was and its tone
+  // is neutral; the failure is a page-read event, so it must not announce an invented network status change.
   current = { organism: null, health: h };
-  for (let i = 0; i < 17 && (await st()) !== "UNKNOWN"; i++) { await page.clock.runFor(20500); await new Promise((r) => setTimeout(r, 400)); }
-  reached.push(await until(async () => (await st()) === "UNKNOWN"));
+  for (let i = 0; i < 17; i++) { await page.clock.runFor(20500); await new Promise((r) => setTimeout(r, 400)); }
+  const retained = await page.evaluate(() => ({ status: (document.getElementById("status-value") || { textContent: "DEGRADED" }).textContent, band: document.getElementById("band-status").textContent,
+    snapshot: document.getElementById("panel").dataset.snapshot, tone: document.getElementById("band-ind").dataset.tone, live: document.getElementById("live").dataset.state, label: document.getElementById("live").getAttribute("aria-label") }));
+  reached.push(retained.status === "DEGRADED" && retained.band === "Was degraded" && retained.snapshot === "true" && retained.tone === "unknown" && retained.live === "down" && /latest read failed/.test(retained.label));
   const s3 = await said();
   await next(o); reached.push(await until(async () => (await st()) === "STABLE"));
   const s4 = await said();
   await page.close();
-  check("CF5 the same status again says nothing; a change says 'Status is now degraded; it was stable.'; failed reads past 300 s (UNKNOWN, no reading) say nothing new; the next reading says 'Status is now stable; it was degraded.'",
-    reached.every(Boolean) && s0 === "" && s1 === "" && s2 === "Status is now degraded; it was stable." && s3 === s2 && s4 === "Status is now stable; it was degraded.", JSON.stringify({ reached, said: [s0, s1, s2, s3, s4] }));
+  check(path + " CF5 repeated status says nothing; genuine changes are announced once; failed reads retain a neutral Was snapshot after 300 s without announcing a new status",
+    reached.every(Boolean) && s0 === "" && s1 === "" && s2 === "Status is now degraded; it was stable." && s3 === s2 && s4 === "Status is now stable; it was degraded.", JSON.stringify({ reached, retained, said: [s0, s1, s2, s3, s4] }));
 }
 
 console.log("\n[HOMEPAGE_PREVIEW] C-1: every text in the reading panel against what is behind it, measured");
 {
   // Text made transparent (and the tone marks hidden), the page photographed, and the pixels behind each line of text
-  // read back: the worst pixel against the text's own colour. WCAG 2 AA: 4.5:1, or 3:1 from 24 px. The artwork runs
-  // behind the panel's top, so the measure is the art, the glass and the blur together, not the colour tokens alone.
-  async function measure(width, glass, open) {
+  // read back: the worst pixel against the text's own colour. WCAG 2 AA: 4.5:1, or 3:1 from 24 px. Measure the
+  // actual rendered backdrop, including glass and blur, rather than assuming the artwork sits behind this layout.
+  async function measure(width, glass, open, lowContrast = false, scope = ":is(#panel, .panel--detail)", path = "/reading") {
     current = { organism: load(scen.seeds_only[0]), health: load(scen.seeds_only[1]) };
     const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
-    await page.goto(BASE + "/");
+    await installFixtureClock(page);
+    await page.goto(BASE + path);
     await page.waitForFunction(() => document.getElementById("panel").dataset.state !== "pending", null, { timeout: 10000 });
     if (glass !== null) await page.addStyleTag({ content: `:root { --glass-panel: ${glass} !important; --glass-tile: ${glass} !important; }` });
-    if (open) await page.evaluate(() => { document.getElementById("explain").open = true; });
+    if (lowContrast) await page.addStyleTag({ content: ":is(#panel, .panel--detail), :is(#panel, .panel--detail) * { color: #777 !important; background: #777 !important; -webkit-text-fill-color: #777 !important; }" });
+    if (open) await page.evaluate((all) => { const ex = document.getElementById("explain"); if (ex) ex.open = true; if (all) document.querySelectorAll("details").forEach((d) => { d.open = true; }); }, open === "all");
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(500);
-    const boxes = await page.evaluate(() => {
+    const boxes = await page.evaluate((scope) => {
       const out = [];
-      for (const n of document.getElementById("panel").querySelectorAll("*")) {
+      // Text scrolled out of its own box (a long table) is not on the screen; it is measured where it is.
+      const inView = (n, r) => { for (let p = n.parentElement; p && p !== document.body; p = p.parentElement) { if (getComputedStyle(p).overflow === "visible") continue; const q = p.getBoundingClientRect(); if (r.left < q.left - 1 || r.right > q.right + 1 || r.top < q.top - 1 || r.bottom > q.bottom + 1) return false; } return true; };
+      for (const n of document.querySelectorAll(scope + " *")) {
         const texts = [...n.childNodes].filter((c) => c.nodeType === 3 && c.textContent.trim());
         if (!texts.length) continue;
         const cs = getComputedStyle(n);
+        if (cs.backgroundClip === "text") continue;   // the gradient words, drawn by their background
         // Out of scope by WCAG 1.4.3: text no one sees (hidden, screen-reader only) and inactive controls (a disabled button).
-        if (cs.visibility === "hidden" || n.closest("[hidden]") || n.closest(".sr") || n.closest(":disabled") || (n.closest("details:not([open])") && !n.closest("summary"))) continue;   // a closed <details> draws only its summary
-        const rects = texts.flatMap((tn) => { const rg = document.createRange(); rg.selectNodeContents(tn); return [...rg.getClientRects()].filter((r) => r.width > 1 && r.height > 1).map((r) => ({ x: r.left, y: r.top + scrollY, w: r.width, h: r.height })); });
-        if (rects.length) out.push({ sel: (n.id ? "#" + n.id : n.tagName.toLowerCase() + "." + n.className), text: n.textContent.trim().slice(0, 32), color: cs.color, size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight), rects });
+        if (!n.checkVisibility() || cs.visibility === "hidden" || n.closest("[hidden]") || n.closest(".sr") || n.closest(":disabled") || (n.closest("details:not([open])") && !n.closest("summary"))) continue;   // a closed <details> draws only its summary
+        const rects = texts.flatMap((tn) => { const rg = document.createRange(); rg.selectNodeContents(tn); return [...rg.getClientRects()].filter((r) => r.width > 1 && r.height > 1 && inView(n, r)).map((r) => ({ x: r.left, y: r.top + scrollY, w: r.width, h: r.height })); });
+        if (rects.length) out.push({ sel: (n.id ? "#" + n.id : n.tagName.toLowerCase() + "." + n.className), text: n.textContent.trim().slice(0, 32), color: n instanceof SVGElement ? cs.fill : cs.color, size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight), halo: n instanceof SVGElement && /^stroke/.test(cs.paintOrder) && parseFloat(cs.strokeWidth) >= 4 ? cs.stroke : null, rects });
       }
       return out;
-    });
-    await page.addStyleTag({ content: "#panel, #panel * { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; } #panel .ind, #panel .rdot { visibility: hidden !important; }" });
+    }, scope);
+    await page.addStyleTag({ content: scope + ", " + scope + " * { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; } svg text { fill: transparent !important; } #panel .ind, .panel--detail .ind, .rdot { visibility: hidden !important; }" });
     await page.waitForTimeout(150);
     const png = (await page.screenshot({ fullPage: true })).toString("base64");
     const res = await page.evaluate(async ({ png, boxes }) => {
@@ -422,7 +475,8 @@ console.log("\n[HOMEPAGE_PREVIEW] C-1: every text in the reading panel against w
       return boxes.map((b) => {
         const m = b.color.match(/[\d.]+/g).map(Number), Lt = L(m[0], m[1], m[2]);
         let lo = 1, hi = 0;
-        for (const r of b.rects) {
+        if (b.halo) { const q = b.halo.match(/[\d.]+/g).map(Number); lo = hi = L(q[0], q[1], q[2]); }   // the text's own outline in the page's colour is what lies beside its letters
+        else for (const r of b.rects) {
           const x0 = Math.max(0, Math.floor(r.x) + 1), y0 = Math.max(0, Math.floor(r.y) + 1), w = Math.max(1, Math.floor(r.w) - 2), h = Math.max(1, Math.floor(r.h) - 2);
           const d = cx.getImageData(x0, y0, Math.min(w, cv.width - x0), Math.min(h, cv.height - y0)).data;
           for (let i = 0; i < d.length; i += 4) { const l = L(d[i], d[i + 1], d[i + 2]); if (l < lo) lo = l; if (l > hi) hi = l; }
@@ -434,23 +488,29 @@ console.log("\n[HOMEPAGE_PREVIEW] C-1: every text in the reading panel against w
     await page.close();
     return res;
   }
-  for (const width of [390, 768, 1280, 1440, 1920]) {
-    for (const open of [false, true]) {
-      const res = await measure(width, null, open), bad = res.filter((x) => !x.ok), min = res.reduce((m, x) => (x.worst / x.need < m.worst / m.need ? x : m), res[0]);
-      check(`C-1 at ${width}, Explain ${open ? "open" : "closed"}: every text in the panel reaches 4.5:1 (3:1 from 24 px) over what is behind it (${res.length} texts; closest ${min.worst}:1 for ${min.sel})`, res.length > (open ? 40 : 20) && bad.length === 0, bad.slice(0, 4).map((x) => x.sel + " '" + x.text + "' " + x.worst + "/" + x.need).join("; "));
+  for (const path of ["/", "/reading"]) for (const width of [390, 768, 1280, 1440, 1920]) {
+    for (const open of path === "/" ? [false] : [false, true]) {   // Explain is on /reading
+      const res = await measure(width, null, open, false, undefined, path), bad = res.filter((x) => !x.ok), min = res.reduce((m, x) => (x.worst / x.need < m.worst / m.need ? x : m), res[0]);
+      check(`C-1 ${path} at ${width}, Explain ${open ? "open" : "closed"}: every text in the reading card and the detail panel reaches 4.5:1 (3:1 from 24 px) over what is behind it (${res.length} texts; closest ${min.worst}:1 for ${min.sel})`, res.length > (path === "/" ? 6 : open ? 40 : 20) && bad.length === 0, bad.slice(0, 4).map((x) => x.sel + " '" + x.text + "' " + x.worst + "/" + x.need).join("; "));
     }
   }
-  // The measure can fail: with no glass at all, text over the artwork does not reach the ratio (at 1920, where the
-  // artwork behind the panel's head is brightest).
-  const bare = await measure(1920, 0);
-  check("C-1 control: with the glass removed (0), the same measure finds text that falls short", bare.some((x) => !x.ok), "no text fell short with the glass removed: the measure has no power over this artwork");
+  // The locked colours are measured too: every line of text on the page, from the header to the footer.
+  for (const path of ["/", "/reading"]) for (const width of [390, 1440]) for (const open of [false, "all"]) {
+    const res = await measure(width, null, open, false, ":is(header, main, footer)", path), bad = res.filter((x) => !x.ok);
+    check(`C-2 ${path} at ${width}, folds ${open ? "open" : "closed"}: every line of text on the page reaches 4.5:1 (3:1 from 24 px) over what is behind it (${res.length} texts)`, res.length > (open ? 300 : 120) && bad.length === 0, bad.slice(0, 12).map((x) => x.sel + " '" + x.text + "' " + x.worst + "/" + x.need).join("; "));
+  }
+  // A deliberately equal foreground/background must fail. Removing glass is no longer a valid negative control:
+  // Stage 1 places the panel beside the artwork, so the panel may retain contrast even with transparent glass.
+  const control = await measure(1920, null, false, true);
+  check("C-1 control: equal foreground and background are detected as insufficient contrast", control.length > 20 && control.some((x) => !x.ok && x.worst < 1.1), "the pixel measure did not detect the deliberate 1:1 control");
 }
 
 console.log("\n[HOMEPAGE_PREVIEW] EX: Explain this reading opens from the keyboard, and without JavaScript");
 {
   current = { organism: load(scen.seeds_only[0]), health: load(scen.seeds_only[1]) };
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  await page.goto(BASE + "/");
+  await installFixtureClock(page);
+  await page.goto(BASE + "/reading");
   await page.waitForFunction(() => document.getElementById("panel").dataset.state !== "pending", null, { timeout: 10000 });
   // A wait is part of the check (L-WAIT-IS-A-CHECK): a missing or hidden control fails these checks, it never crashes the run.
   let focused = false, opened = false, closed = false;
@@ -466,7 +526,7 @@ console.log("\n[HOMEPAGE_PREVIEW] EX: Explain this reading opens from the keyboa
   check("EX5 the Explain summary takes focus, Enter opens it and Enter closes it", focused && opened && closed, JSON.stringify({ focused, opened, closed }));
   const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1280, height: 900 } });
   const p2 = await ctx.newPage();
-  await p2.goto(BASE + "/");
+  await p2.goto(BASE + "/reading");
   let noJs = { open: false, shown: false, jsRan: null, error: "the summary could not be clicked without JavaScript" };
   try {
     await p2.click("#explain > summary", { timeout: 3000 });
@@ -476,38 +536,40 @@ console.log("\n[HOMEPAGE_PREVIEW] EX: Explain this reading opens from the keyboa
   check("EX6 without JavaScript the section still opens (native <details>) and shows its contents", noJs.open && noJs.shown && !noJs.jsRan, JSON.stringify(noJs));
   // W1-2: the page as served to readers without JavaScript. With a script, every marked value goes back to the page's
   // pending word and then fills; without one, the marks and the served countdown are what a reader sees.
-  { const nj1 = [];
+  for (const path of ["/", "/reading"]) { const nj1 = [], SERVED_MARKS = marksIn(path);
     for (const [sname, [of, hf]] of Object.entries(scen)) {
       current = { organism: load(of), health: load(hf) };
       const pj = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      await installFixtureClock(pj);
       let withJs = { scenario: sname, marks: -1, said: -1, p4: "", countdown: "" };
-      try { await pj.goto(BASE + "/served"); await pj.waitForFunction(() => document.getElementById("panel").dataset.state !== "pending", null, { timeout: 10000 }); await pj.waitForTimeout(1200);
-        withJs = Object.assign(withJs, await pj.evaluate(() => ({ marks: document.querySelectorAll("[data-nojs]").length, said: [...document.querySelectorAll("body *")].filter((n) => !n.children.length && n.textContent === "shown with JavaScript").length, p4: (document.getElementById("p4-move") || {}).textContent, countdown: (document.getElementById("countdown") || {}).textContent }))); } catch (e) { /* reported below */ }
+      try { await pj.goto(BASE + "/served" + path); await pj.waitForFunction(() => document.getElementById("panel").dataset.state !== "pending", null, { timeout: 10000 }); await pj.waitForTimeout(1200);
+        withJs = Object.assign(withJs, await pj.evaluate(() => ({ marks: document.querySelectorAll("[data-nojs]").length, said: [...document.querySelectorAll("body *")].filter((n) => !n.children.length && n.textContent === "shown with JavaScript").length, p4: (document.getElementById(document.getElementById("full-reading") ? "p4-move" : "inc-count") || {}).textContent, countdown: (document.getElementById("countdown") || {}).textContent }))); } catch (e) { /* reported below */ }
       await pj.close();
       nj1.push(withJs);
     }
     // the served countdown ("served … · not refreshing") is the script's to replace on its first tick (spec W1-2a NEEDS-CHECK)
     const nj1Bad = nj1.filter((w) => !(w.marks === 0 && w.said === 0 && w.p4 !== "reading" && w.p4 !== "" && w.countdown !== "" && !/not refreshing/.test(w.countdown)));
     current = { organism: load(scen.capture[0]), health: load(scen.capture[1]) };
-    check("NJ1 with JavaScript, on all " + nj1.length + " scenarios the served page's " + SERVED_MARKS + " marked values are reset and filled (none left marked or saying 'shown with JavaScript') and the served countdown is replaced", SERVED_MARKS >= 20 && nj1.length === Object.keys(scen).length && nj1Bad.length === 0, JSON.stringify(nj1Bad.length ? nj1Bad : nj1.map((w) => w.scenario + ":" + w.countdown)));
+    check("NJ1 " + path + " with JavaScript, on all " + nj1.length + " scenarios the served page's " + SERVED_MARKS + " marked values are reset and filled (none left marked or saying 'shown with JavaScript') and the served countdown is replaced", SERVED_MARKS >= (path === "/" ? 2 : 20) && nj1.length === Object.keys(scen).length && nj1Bad.length === 0, JSON.stringify(nj1Bad.length ? nj1Bad : nj1.map((w) => w.scenario + ":" + w.countdown)));
     const cx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1280, height: 900 } });
     const pn = await cx.newPage();
     let noScript = { said: -1, countdown: "", note: false };
-    try { await pn.goto(BASE + "/served");
+    try { await pn.goto(BASE + "/served" + path);
       noScript = await pn.evaluate(() => ({ said: [...document.querySelectorAll("body *")].filter((n) => !n.children.length && n.textContent === "shown with JavaScript").length, countdown: (document.getElementById("countdown") || {}).textContent,
-        note: document.body.innerText.includes("Without JavaScript this page shows the reading as it stood when it was served.") })); } catch (e) { /* reported below */ }
+        note: document.body.innerText.includes("Without JavaScript this page shows the reading, the counts and the tables as they stood when it was served.") })); } catch (e) { /* reported below */ }
     await cx.close();
-    check("NJ2 without JavaScript, the served page says which values need it (" + SERVED_MARKS + "), when it was served and that it does not refresh, and shows the note", noScript.said === SERVED_MARKS && noScript.countdown === "served 12:00:00 UTC · not refreshing" && noScript.note, JSON.stringify(noScript)); }
+    check("NJ2 " + path + " without JavaScript, the served page says which values need it (" + SERVED_MARKS + "), when it was served and that it does not refresh, and shows the note", noScript.said === SERVED_MARKS && noScript.countdown === "served 12:00:00 UTC · not refreshing" && noScript.note, JSON.stringify(noScript)); }
     // Share-fix B2: the independence line is on the first screen at every width (it was hidden below 1280 px).
     const ind = [];
-    for (const [w, h] of [[390, 844], [768, 1024], [1100, 800], [1280, 900]]) {
+    for (const path of ["/", "/reading"]) for (const [w, h] of [[390, 844], [768, 1024], [1100, 800], [1280, 900]]) {
       const pi = await browser.newPage({ viewport: { width: w, height: h } });
-      await pi.goto(BASE + "/"); await pi.waitForTimeout(150);
-      ind.push(Object.assign({ w }, await pi.evaluate((vh) => { const e = document.querySelector(".site-head .indep"); if (!e) return { ok: false, why: "none" };
-        const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return { ok: cs.display !== "none" && cs.visibility !== "hidden" && r.height > 0 && r.bottom <= vh && /not an official Demos product\./.test(e.textContent) && /observability · not/.test(e.textContent.replace(/\s+/g, " ")), top: Math.round(r.top), bottom: Math.round(r.bottom) }; }, h)));
+      await installFixtureClock(pi);
+      await pi.goto(BASE + path); await pi.waitForTimeout(150);
+      ind.push(Object.assign({ path, w }, await pi.evaluate((vh) => { const e = document.querySelector("footer .indep"), id = [...document.querySelectorAll("#this-cycle .k-disclosure-note")].map((n) => n.textContent).join(" "); if (!e) return { ok: false, why: "none" };
+        const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return { ok: cs.display !== "none" && cs.visibility !== "hidden" && r.height > 0 && r.right <= innerWidth && /Built by XM33 · not an official Demos product\./.test(e.parentElement.textContent.replace(/\s+/g, " ")) && /DNO is an independent, watch-only public observability layer\./.test(id), top: Math.round(r.top), bottom: Math.round(r.bottom) }; }, h)));
       await pi.close();
     }
-    check("IND1 at 390, 768, 1100 and 1280 px the header's independence line is visible on the first screen and reads as one sentence", ind.every((x) => x.ok), JSON.stringify(ind));
+    check("IND1 at 390, 768, 1100 and 1280 px the independence line is visible in the footer, its locked place, and the opening says what DNO is, on both pages", ind.every((x) => x.ok), JSON.stringify(ind));
 }
 
 await browser.close(); server.close();

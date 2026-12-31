@@ -103,7 +103,7 @@ check("R1c no community node in public set",
 check("R1d computeCanonicalState still reads latestPublicNodes",
   /function computeCanonicalState[\s\S]{0,400}latestPublicNodes/.test(agent));
 check("R1e no /submit link on homepage (tripwire; vacuous at introduction)",
-  !/href="\/submit"/.test(readFileSync(join(__dir, "..", "homepage.html"), "utf8")));
+  !/href="\/submit"/.test(readFileSync(join(__dir, "..", "homepage.html"), "utf8") + readFileSync(join(__dir, "..", "reading.html"), "utf8")));
 check("R1f no /submit href anywhere in agent",  !/href="\/submit"/.test(agent));
 
 // R2: /fixnet/health removed — no raw JSON representation of fleet/discovered topology (§2.6)
@@ -112,7 +112,7 @@ check("R2a no /fixnet/health route in agent",
 check("R2b no fixnet/health href in agent",
   !/href="\/fixnet\/health"/.test(agent));
 check("R2c no fixnet/health href in homepage",
-  !/href="\/fixnet\/health"/.test(readFileSync(join(__dir, "..", "homepage.html"), "utf8")));
+  !/href="\/fixnet\/health"/.test(readFileSync(join(__dir, "..", "homepage.html"), "utf8") + readFileSync(join(__dir, "..", "reading.html"), "utf8")));
 
 console.log(`\n${GUARD}: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

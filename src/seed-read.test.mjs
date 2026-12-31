@@ -157,7 +157,7 @@ console.log("\n[" + TAG + "] the sources: the agent and the pre-restart check us
 {
   const AGENT = readFileSync(join(__dir, "agent.mjs"), "utf8"), PROBE = readFileSync(join(__dir, "..", "tools", "validator-set-probe.mjs"), "utf8");
   check("D1 the agent's public round reads each seed with readSeedInfo and takes its data-quality reason from seedsSufficient",
-    /await readSeedInfo\(node, \{ timeoutMs: 5000, maxBytes: INFO_BODY_MAX_BYTES \}\)/.test(AGENT) && /dataQualityReason = seedsSufficient\(publicNodes\)\.reason;/.test(AGENT)
+    /await \(OPEN_READS \? OPEN_READS\.readSeed : readSeedInfo\)\(node, \{ timeoutMs: 5000, maxBytes: INFO_BODY_MAX_BYTES \}\)/.test(AGENT) && /dataQualityReason = seedsSufficient\(publicNodes\)\.reason;/.test(AGENT)
     && !/selfEntry|peerlist\[0\]\.sync/.test(AGENT.slice(AGENT.indexOf("async function probePublicNodes()"), AGENT.indexOf("\n}\n", AGENT.indexOf("async function probePublicNodes()")))));
   check("D1b the agent hands the catalog the answering node's peerlist under the identity that answer named (one node answering two URLs is one peerlist)",
     /catalogIngestPeerlist\(r\.answeredId \|\| \("seed:" \+ name\), r\.peerlist\);/.test(AGENT));

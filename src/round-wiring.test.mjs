@@ -20,9 +20,13 @@ import { Database } from "bun:sqlite";
 import { sanitizeHeight, keyOf, parseProbeOrigin } from "./public-safety.mjs";
 import { readSeedInfo, seedsSufficient } from "./seed-read.mjs";
 import { RULE, assess, stepConditionRecords, clockRound, newHeightClock, stepHeightClock, heightMovementOf, VALIDATORS_SOURCE } from "./status-rule.mjs";
-import { createCandidateStore, nextCandidates, readWitnesses, witnessSnapshot } from "./witnesses.mjs";
-import { runValidatorRound, createWatchHistory, createFirstAgreedStore, roundLogLine, dialsEnabled } from "./validator-watch.mjs";
-import { compareBlockIdentity, createBlockIdentityTracker } from "./block-identity.mjs";
+import { createCandidateStore, nextCandidates, poolClocks, readWitnesses, witnessSnapshot } from "./witnesses.mjs";
+import { listShown, runValidatorRound, createWatchHistory, createFirstAgreedStore, roundLogLine, dialsEnabled, publicOnChainValidators, publicValidatorWatch } from "./validator-watch.mjs";
+import { compareBlockIdentity, compareFallbackIdentity, createBlockIdentityTracker } from "./block-identity.mjs";
+import { createPublicSeries, SERIES_SLOT_MS } from "./public-series.mjs";
+import { networkProfile, networkContext, MAINNET } from "./networks.mjs";
+import { gatedWorld } from "./gated-world.fixture.mjs";
+import { createOpenReads, backfillBlocks } from "./open-reads.mjs";
 
 const TAG = "ROUND_WIRING";
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -48,12 +52,12 @@ const DECLARATIONS = ["var CHAIN_STATIC_RUN_MIN_24H = ", "var API_VERSION = ", "
   "var publicIncidentCounters = ", "var publicBackfillChecked = ", "let activeIncidents = ", "let incidentCounter = ", "const INCIDENT_RECONCILIATION_START_AT = ",
   "let lastPublicObservedAt = ", "const AGENT_STARTED_AT = ", "var heightClock = ", "var heightClockHadReading = ", "var heightClockRow = ", "const CLOCK_REPLAY_MAX_ROWS = ", "var OWN_HEIGHT_SINCE = ", "const PUBLIC_STALE_AFTER_SECONDS = ",
   "const INFO_BODY_MAX_BYTES = ", "function envMs(", "const VALIDATOR_WATCH_INTERVAL_MS = ", "const VALIDATOR_WATCH_WINDOW_MS = ", "const VALIDATOR_WATCH_DIALS = ", "var VALIDATOR_ORIGIN_RESOLVER = ", "var validatorRoundNumber = ",
-  "var validatorHistory = ", "var validatorFirstAgreed = ", "const SEED_KEYS = ", "var latestValidatorRound = ", "var witnessCandidates = ", "let latestWitnesses = ", "let latestPublicNodes = ", "let roundSeedHashes = ", "let latestBlockIdentity = ", "const blockIdentityTracker = ",
+  "var validatorHistory = ", "var validatorFirstAgreed = ", "const SEED_KEYS = ", "var latestValidatorRound = ", "var publicSeries = ", "var lastBlockSlot = ", "var witnessCandidates = ", "let latestWitnesses = ", "var standInBlocks = ", "let latestPublicNodes = ", "let roundSeedHashes = ", "let latestBlockIdentity = ", "const blockIdentityTracker = ",
   "function ownHeight(", "function isFleetName("];
 const FUNCTIONS = ["function isPublicConditionMarker(inc) {", "function incidentScope(", "function countActivePublicConditions() {", "function getNextIncidentId() {", "function openIncident(", "function resolveIncident(",
   "function evaluatePublicIncidents() {", "function loadIncidentCounter() {", "function ownHeightSince(db) {", "function computeCanonicalState() {", "function recordPublicNodeHistory() {", "async function probePublicNodes() {",
   "function clockInputOfRow(row) {", "function replayHeightClock(before) {", "function stepPublicHeightClock(", "async function publicObservationCycle() {", "function startPublicObservationLoop() {",
-  "async function readRoundWitnesses(", "function witnessInput() {", "function seedMedianReference() {", "async function validatorWatchRound() {", "function startValidatorWatchLoop() {"];
+  "async function readStandIn(", "async function readRoundWitnesses(", "function witnessInput() {", "function seedMedianReference() {", "async function validatorWatchRound() {", "function validatorPublishConfig() {", "function recordValidatorSeries(round) {", "function startValidatorWatchLoop() {"];
 // The start, in main()'s order: the incidents table, the open records read back, the history table and its own-height
 // mark, the record counter, and the witness candidates.
 const START = span("sharedDb.exec(`CREATE TABLE IF NOT EXISTS incidents (", ")`);", true)
@@ -61,18 +65,21 @@ const START = span("sharedDb.exec(`CREATE TABLE IF NOT EXISTS incidents (", ")`)
   + span("sharedDb.run(`CREATE TABLE IF NOT EXISTS public_node_history (", ")`);", true)
   + span("  try {\n    OWN_HEIGHT_SINCE = ", "\n\n  // node_metadata")
   + "  loadIncidentCounter();\n"
+  + line("  publicSeries = createPublicSeries(")
   + line("  witnessCandidates = createCandidateStore(") + line('  log("  Witness candidates kept: "');
-const CODE = '"use strict";\nvar FLEET_NODE_NAMES = [], FLEET_NODES_24H = new Set();\n' + DECLARATIONS.map(line).join("") + FUNCTIONS.map(fn).join("")
+const CODE = '"use strict";\nvar FLEET_NODE_NAMES = [], FLEET_NODES_24H = new Set();\nfunction rotateLogIfNeeded() {}   // the log file: src/mainnet-observer.test.mjs\n' + DECLARATIONS.map(line).join("") + FUNCTIONS.map(fn).join("")
   + "function startUp() {\n" + START + "}\n"
   + `return { startUp: startUp, startPublicObservationLoop: startPublicObservationLoop, startValidatorWatchLoop: startValidatorWatchLoop,
     canonical: function() { return computeCanonicalState(); }, clock: function() { return heightClock; }, restored: function() { return heightClockRestored; },
     openIncident: openIncident, resolveIncident: resolveIncident,
     active: function() { return activeIncidents; }, kept: function() { return witnessCandidates.load(Date.now()); }, round: function() { return latestValidatorRound; },
-    witnesses: function() { return latestWitnesses; }, observedAt: function() { return lastPublicObservedAt; }, blockIdentity: function() { return latestBlockIdentity; }, publicNodes: function() { return latestPublicNodes; }, ownSince: function() { return OWN_HEIGHT_SINCE; },
+    witnesses: function() { return latestWitnesses; }, fallbackIdentity: function() { return latestFallbackIdentity; }, watch: function() { return publicValidatorWatch(latestValidatorRound, Date.now(), validatorPublishConfig()); }, list: function() { return publicOnChainValidators(latestValidatorRound, Date.now(), validatorPublishConfig()); }, observedAt: function() { return lastPublicObservedAt; }, blockIdentity: function() { return latestBlockIdentity; }, publicNodes: function() { return latestPublicNodes; }, ownSince: function() { return OWN_HEIGHT_SINCE; },
     dials: function() { return VALIDATOR_WATCH_DIALS; }, growth: function() { return validatorFirstAgreed; } };`;
 const NAMES = ["Date", "process", "setTimeout", "sharedDb", "log", "logError", "PUBLIC_NODES", "sanitizeHeight", "keyOf", "resolvePublicProbeOrigin", "readSeedInfo", "seedsSufficient",
   "RULE", "assess", "stepConditionRecords", "clockRound", "newHeightClock", "stepHeightClock", "heightMovementOf", "VALIDATORS_SOURCE", "createCandidateStore", "nextCandidates", "readWitnesses", "witnessSnapshot",
-  "runValidatorRound", "createWatchHistory", "createFirstAgreedStore", "roundLogLine", "dialsEnabled", "catalogBeginCrawl", "catalogIngestPeerlist", "catalogFinishCrawl", "recordObservationHistory", "refreshValidatorUptimeCache", "compareBlockIdentity", "createBlockIdentityTracker"];
+  "runValidatorRound", "createWatchHistory", "createFirstAgreedStore", "roundLogLine", "dialsEnabled", "catalogBeginCrawl", "catalogIngestPeerlist", "catalogFinishCrawl", "recordObservationHistory", "refreshValidatorUptimeCache", "compareBlockIdentity", "createBlockIdentityTracker",
+  "createPublicSeries", "SERIES_SLOT_MS", "NETWORK", "OPEN_READS", "backfillBlocks", "publicOnChainValidators", "publicValidatorWatch", "listShown", "poolClocks", "compareFallbackIdentity", "PUBLIC_CONTEXT"];
+const AGENT_SEEDS = (() => { const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "agent.mjs"), "utf8"), a = src.indexOf("  var seeds = ", src.indexOf("async function validatorWatchRound()")); return src.slice(a, src.indexOf("  // The kept candidates", a)) + "return seeds;"; })();
 const BUILD = new Function(...NAMES, CODE);
 
 // ---- the world the agent reads ----------------------------------------------------------------------------------------
@@ -122,18 +129,21 @@ function makeWorld() {
 const T0 = Date.UTC(2026, 9, 4, 12, 0, 0), S = 1000;
 // db: the store. w: the world. time: { t } in ms, moved by the caller. env: the process environment the agent reads.
 // Starting runs the start-up lines and both loops; the public loop makes its first round at once, as in main().
-async function startAgent(db, w, time, env, hooks) {
+async function startAgent(db, w, time, env, hooks, net) {
+  const NODES = net ? Object.assign({}, net.seeds) : SEEDS, open = net ? createOpenReads(net) : null;
+  if (open) { const rs = open.readSeed; open.readSeed = (n, o) => rs(n, Object.assign({}, o, { fetch: w.transport })); }
   const h = Object.assign({ beginCrawl: () => {}, finishCrawl: () => {} }, hooks);
   const a = { logs: [], errors: [], ingested: [], timers: { public: null, watch: null }, db };
   class FakeDate extends Date { constructor(...x) { if (x.length) super(...x); else super(time.t); } static now() { return time.t; } }
   let owner = null, waiting = null;
   const timer = (f, ms) => { a.timers[owner] = { fn: f, ms }; if (waiting) { const r = waiting; waiting = null; r(); } return 0; };
-  const api = BUILD(FakeDate, { env: Object.assign({}, env) }, timer, db, (m) => a.logs.push(m), (m) => a.errors.push(m), SEEDS, sanitizeHeight, keyOf, w.resolver,
+  const api = BUILD(FakeDate, { env: Object.assign({}, env) }, timer, db, (m) => a.logs.push(m), (m) => a.errors.push(m), NODES, sanitizeHeight, keyOf, w.resolver,
     (node, o) => readSeedInfo(node, Object.assign({}, o, { fetch: w.transport })), seedsSufficient,
     RULE, assess, stepConditionRecords, clockRound, newHeightClock, stepHeightClock, heightMovementOf, VALIDATORS_SOURCE, createCandidateStore, nextCandidates,
     (c, o) => readWitnesses(c, Object.assign({}, o, { fetch: w.transport })), witnessSnapshot,
     (o) => runValidatorRound(Object.assign({}, o, { fetch: w.transport, now: () => time.t })), createWatchHistory, createFirstAgreedStore, roundLogLine, dialsEnabled,
-    () => h.beginCrawl(), (source, peerlist) => a.ingested.push({ source, peers: peerlist.length }), () => h.finishCrawl(), () => {}, () => {}, compareBlockIdentity, createBlockIdentityTracker);
+    () => h.beginCrawl(), (source, peerlist) => a.ingested.push({ source, peers: peerlist.length }), () => h.finishCrawl(), () => {}, () => {}, compareBlockIdentity, createBlockIdentityTracker,
+    createPublicSeries, SERIES_SLOT_MS, net || networkProfile(undefined), open, backfillBlocks, publicOnChainValidators, publicValidatorWatch, listShown, poolClocks, compareFallbackIdentity, networkContext(net || networkProfile(undefined)));
   Object.assign(a, api);
   // One turn of a loop: its tick runs to the point where it arms its next timer. A loop that does not arm one has
   // stopped: that is an error here, not a wait without end.
@@ -201,6 +211,238 @@ console.log("\n[" + TAG + "] the start");
     && stale.status === "unknown" && stale.data_quality_reason === "stale" && stale.height_static_seconds === null && stale.height_last_advanced_at === null && !/no new height|advancing/i.test(J(stale)), brief([still.status, still.height_static_seconds, stale.status, stale.height_static_seconds, stale.height_last_advanced_at]));
 }
 
+{
+  const g = gatedWorld(), w = { transport: g.fetch, resolver: g.resolveOrigin }, db = newDb(), time = { t: Date.UTC(2026, 11, 29, 8, 14, 0) };
+  const a = await startAgent(db, w, time, {}, {}, MAINNET); time.t += 10 * S; const r = await a.watchRound(); g.height += 2; time.t += 10 * S; const c = await a.publicRound();
+  check("N1 on mainnet the agent's own rounds give a reading: three seeds with their own height, stable, and the reported list of 20, of which 19 are named in a block and eight, no seed among them, are kept to stand in",
+    c.status === "stable" && c.agreement.median_block === 38036 && c.witnesses.public_seeds.own_height === 3 && !r.list.agreed && r.list.reported && r.counts.active === 20 && r.witnessFacts.basis === "gateway_list_and_block" && a.kept().candidates.length === 8 && r.block.keys.length === 19 && a.errors.length === 0, brief([c, r.list.reason, a.errors], 700));
+  const p = createPublicSeries(db, MAINNET.label, time.t, MAINNET).read("24h", time.t, { intervalMs: 20000, seedNames: Object.keys(MAINNET.seeds), heightsSince: 0 });
+  { const bad = (latest) => new Function("PUBLIC_NODES", "latestPublicNodes", AGENT_SEEDS)(MAINNET.seeds, latest); const names = Object.keys(MAINNET.seeds);
+    check("N3 the watch leaves out a seed whose last read was of another chain or key", bad(names.map((name) => ({ name, ok: false, wrongChain: true }))).every((s) => s.exclude) && bad(names.map((name) => ({ name, ok: true, identityMatch: false }))).every((s) => s.exclude) && bad(names.map((name) => ({ name, ok: true, identityMatch: true }))).every((s) => !s.exclude)); }
+  check("N2 the block's count is in the record, and no refused call went to a node", p.validators.points.some((x) => x.named === 19) && p.validators.points.some((x) => x.active === 20)
+    && !g.asked.some((x) => x.host !== "omnipoint.demos.network" && /^(\/info|getValidators|getNetworkParameters)$/.test(x.what)), brief(p.validators.points.slice(-2), 400));
+}
+
+console.log("\n[" + TAG + "] mainnet: a validator in a seed's place");
+// A made-up mainnet (gated-world.fixture.mjs) and one agent on it. up: how many of the three seeds answer.
+const SEED_HOSTS_M = Object.values(MAINNET.seeds).map((s) => hostOf(s.url)), M0 = Date.UTC(2026, 11, 29, 8, 14, 0), H = 3600 * S;
+const valHost = (i) => "v" + i + ".test:54550", POOL_ROW = "witness_candidates:" + networkContext(MAINNET);
+async function mainnetAgent(o) {
+  const x = Object.assign({ db: newDb(), t: M0, first: true }, o), g = x.g || gatedWorld(x.world), time = { t: x.t }, m = { g, db: x.db, time };
+  m.seeds = (n) => { SEED_HOSTS_M.forEach((h, i) => { if (i < n) g.down.delete(h); else g.down.add(h); }); return m; };
+  if (x.up !== undefined) m.seeds(x.up);
+  if (x.before) x.before(m);
+  m.a = await startAgent(x.db, { transport: g.fetch, resolver: g.resolveOrigin }, time, {}, {}, MAINNET);
+  m.pub = async (s) => { time.t += (s === undefined ? 20 : s) * S; return m.a.publicRound(); };
+  m.watch = async (s) => { time.t += (s === undefined ? 5 : s) * S; return m.a.watchRound(); };
+  m.kept = () => m.a.kept().candidates;
+  m.calls = (host) => g.asked.filter((q) => q.host === host).length;
+  if (x.first) await m.watch();
+  return m;
+}
+const storedPool = (m) => { const row = m.db.query("SELECT value FROM dno_meta WHERE key = ?").get(POOL_ROW); return row ? row.value : null; };   // null: no row under this network's name
+const outcomes = (p) => p.not_dialed + p.no_answer + p.answered_other_key + p.answered_no_key + p.answered_as_listed;
+const noNames = (o) => !/0x|[0-9a-f]{40}|\.test|demos\.sh|node[234]/.test(J(o));
+{
+  // MAINNET-FALLBACK-DECISION-PARITY: the same heights give the same decision on the testnet's rule and on mainnet. seeds: heights or "down"; vals likewise.
+  const cases = [
+    ["three seeds", [42000, 42001, 42002], [42000, 42001], "seeds_only"], ["two seeds", [42000, 42001, "down"], [42000, 42001], "seeds_only"], ["two seeds far apart", [42000, 42900, "down"], [42000, 42001], "seeds_only"],
+    ["one seed, one validator beside it", [42000, "down", "down"], [42010, "down"], "seed_and_validators"], ["one seed, the validators far ahead of it", [42000, "down", "down"], [42100, 42101], "insufficient"], ["one seed, no validator answers", [42000, "down", "down"], ["down", "down"], "insufficient"],
+    ["one seed, some near and some far", [42000, "down", "down"], [42025, 42026, 42900], "seed_and_validators"],
+    ["no seed, two validators at one height", ["down", "down", "down"], [42000, 42000], "validators_only"], ["no seed, one validator alone", ["down", "down", "down"], [42000, "down"], "insufficient"], ["no seed, no validator", ["down", "down", "down"], ["down", "down"], "insufficient"],
+    ["no seed, two against two", ["down", "down", "down"], [42000, 42001, 42900, 42901], "insufficient"], ["no seed, two against one far ahead", ["down", "down", "down"], [42000, 42001, 42900], "validators_only"], ["no seed, eight that differ a little", ["down", "down", "down"], [42000, 42001, 42002, 42003, 42004, 42005, 42006, 42007], "validators_only"]
+  ];
+  const bad = [];
+  for (const [name, seeds, vals, mode] of cases) {
+    const w = makeWorld(), tt = { t: T0 }; vals.forEach((_, i) => w.validator(0x13 + i, { h: 42000 })); w.set([42000, 42000, 42000]);
+    const t = await startAgent(newDb(), w, tt, {}); tt.t += 5 * S; await t.watchRound(); w.set(seeds).vset(vals); tt.t += 20 * S; const ct = await t.publicRound();
+    const m = await mainnetAgent({ world: { height: 42000, validators: 3 + vals.length, online: 3 + vals.length }, t: 1798137221000 + 42000 * 10 * S });
+    seeds.concat(vals).forEach((h, i) => { const host = i < 3 ? SEED_HOSTS_M[i] : valHost(i); if (h === "down") m.g.down.add(host); else m.g.headOf[host] = h; });
+    const cm = await m.pub(), pick = (c) => [c.status, c.status_reason, c.risk, c.confidence, c.data_quality, c.agreement, c.witnesses.mode, c.witnesses.counted, c.witnesses.public_seeds, c.witnesses.validators && [c.witnesses.validators.read, c.witnesses.validators.own_height, c.witnesses.validators.counted]];
+    if (J(pick(ct)) !== J(pick(cm)) || cm.witnesses.mode !== mode) bad.push([name, pick(ct), pick(cm)]);
+  }
+  check("MAINNET-FALLBACK-DECISION-PARITY " + cases.length + " sets of heights: status, risk, confidence, agreement, mode and every count are the testnet rule's, and the mode is the expected one", bad.length === 0, brief(bad, 1200));
+}
+{
+  // ROSTER-OUTAGE-0-1-2-SEEDS: the gateway is silent, and two, one or no seed answers.
+  for (const [up, mode, conf] of [[2, "seeds_only", "clear"], [1, "seed_and_validators", null], [0, "validators_only", "uncertain"]]) {
+    const m = await mainnetAgent(), had = m.kept(), stored = storedPool(m);
+    m.g.gateway = false; m.seeds(up); m.g.height += 6; const c = await m.pub(); m.g.asked.length = 0; await m.watch(); const w = m.a.watch(), l = m.a.list(), p = w.kept_pool, v = c.witnesses.validators;
+    const N = "ROSTER-OUTAGE-0-1-2-SEEDS " + up + " seed" + (up === 1 ? "" : "s") + ", no gateway: ";
+    check(N + "the reading is " + mode + ", from " + (up === 2 ? "the seeds alone" : "at most eight kept validators, whose three clocks are published") + (conf ? ", confidence " + conf : ""),
+      c.status === "stable" && c.witnesses.mode === mode && (!conf || c.confidence === conf) && c.agreement.median_block === 38040 && (up === 2 ? v === null : v.read === 8 && v.counted === 8 && v.list_agreed_at === null && v.pool.basis === "gateway_list_and_block" && v.pool.qualified_at.newest === iso(had[0].at) && v.pool.member_at.oldest === iso(had[0].member) && v.pool.admitted_at.oldest === iso(had[0].since)), brief([c.status, c.confidence, c.witnesses], 700));
+    check(N + "the list's own counts are not shown, and the kept validators are reported apart: eight asked, the outcomes add up to them, heights compared only while two seeds give one, no key and no address",
+      l.state !== "gateway_reported" && l.active === null && w.state === "no_agreed_list" && w.answered_as_listed === null && p.state === "observed" && p.kept === 8 && outcomes(p) === 8 && p.answered_as_listed === 8 && p.at_seed_height === (up === 2 ? 8 : null) && p.height_not_compared === (up === 2 ? 0 : 8) && p.read_at === w.round_at && noNames([w, l, c.witnesses])
+      && new Set(m.g.asked.filter((q) => /^v\d/.test(q.host)).map((q) => q.host)).size === 8, brief([l.state, w.state, p], 700));
+    check(N + "the outage renews nothing: the same eight, with the same three times, in the store too", J(m.kept()) === J(had) && stored !== null && storedPool(m) === stored && m.a.errors.length === 0, brief([m.kept()[0], had[0], m.a.errors]));
+  }
+  const m = await mainnetAgent(); m.g.gateway = false; await m.pub(); const w = await m.watch().then(() => m.a.watch());
+  check("ROSTER-OUTAGE-0-1-2-SEEDS with the seeds up and only the gateway silent, no validator is read for the reading, and the kept ones are still asked", m.a.witnesses() === null && w.kept_pool.answered_as_listed === 8);
+  m.g.gateway = true; await m.watch(60); check("ROSTER-OUTAGE-0-1-2-SEEDS when the list is back the watch shows it again and the pool is not reported apart", m.a.watch().state === "observed" && m.a.watch().kept_pool === null && m.a.list().state === "gateway_reported");
+}
+{
+  // QUALIFIED-CANDIDATE-RETENTION: who is kept, by which evidence, and for how long.
+  const m = await mainnetAgent(), k0 = m.kept(), blockAt = m.a.round().block.at, r0 = m.a.round().roundAt;
+  check("QUALIFIED-CANDIDATE-RETENTION eight are kept, each named by the block two seeds returned: admission and qualification at this round, membership at the block's own time; no seed's key",
+    k0.length === 8 && k0.every((c) => c.since === r0 && c.at === r0 && c.member === blockAt && m.a.round().block.keys.includes(c.key)) && blockAt < r0 && !k0.some((c) => Object.values(MAINNET.seeds).some((s) => keyOf(s.identity) === c.key)), brief(k0.slice(0, 2)));
+  const q = await mainnetAgent({ world: { validators: 6, online: 5 } });
+  check("QUALIFIED-CANDIDATE-RETENTION a validator that is ACTIVE on the gateway's list and answers at the seeds' height, but is not named in the block, is not kept: one source is no membership", q.a.round().outcomes.at_seed_height === 6 && q.kept().length === 2 && !q.kept().some((c) => c.key === q.g.key(5)), brief(q.kept()));
+  // Later rounds: another height, the same stay. One validator stops answering, another is no longer named.
+  m.g.height += 360; await m.pub(3500); m.g.down.add(valHost(3)); const all = m.g.names; m.g.names = (h) => all(h).filter((id) => id !== "0x" + m.g.key(4)); await m.watch(100); const k1 = m.kept(), of = (i, k) => k.find((c) => c.key === m.g.key(i)), r1 = m.a.round();
+  check("QUALIFIED-CANDIDATE-RETENTION an hour later admission stands and the two other clocks move, each by its own evidence", k1.length === 8 && of(5, k1).since === r0 && of(5, k1).at === r1.roundAt && of(5, k1).member === r1.block.at && r1.block.at > blockAt, brief(of(5, k1)));
+  check("QUALIFIED-CANDIDATE-RETENTION one that no longer answers keeps its last answer's time while the block still names it", of(3, k1).at === r0 && of(3, k1).member === r1.block.at, brief(of(3, k1)));
+  check("QUALIFIED-CANDIDATE-RETENTION one that answers but is no longer named keeps the old membership time: an answer renews no membership, and no qualification without it", of(4, k1).member === blockAt && of(4, k1).at === r0 && r1.outcomes.answered_as_listed > 8, brief(of(4, k1)));
+  // From here nobody is named or read again: two clocks run out on their own time.
+  m.g.gateway = false; m.seeds(0); m.g.down.delete(valHost(3));
+  m.time.t = blockAt + 24 * H; const at24 = m.kept().map((c) => c.key); m.time.t += 1; const past = m.kept().map((c) => c.key);
+  check("QUALIFIED-CANDIDATE-RETENTION 24 hours after the last block that named it, that one is no longer read; the others stay", at24.includes(m.g.key(4)) && !past.includes(m.g.key(4)) && past.length === 7, J([at24.length, past.length]));
+  m.time.t = r1.block.at + 24 * H - 40 * S; m.g.height += 6000; const last = await m.pub(); check("QUALIFIED-CANDIDATE-RETENTION answers during the outage are fresh readings and renew nobody", last.status === "stable" && last.witnesses.mode === "validators_only" && last.witnesses.validators.read === 7 && of(3, m.kept()).at === r0, brief(last.witnesses));
+  const b = await mainnetAgent({ db: m.db, g: m.g, t: r1.block.at + 24 * H - 30 * S, first: false });
+  check("QUALIFIED-CANDIDATE-RETENTION a restart in the outage keeps those still in time, with their ages", J(b.kept()) === J(k1.filter((c) => c.key !== m.g.key(4))) && b.a.canonical().witnesses.mode === "validators_only", brief(b.kept()[0]));
+  const gone = await b.pub(60); await b.watch(); const p = b.a.watch().kept_pool;
+  check("QUALIFIED-CANDIDATE-RETENTION when the last clock runs out there is no reading, and the pool says it is empty: nothing is kept without limit", gone.status === "unknown" && gone.witnesses.mode === "insufficient" && gone.witnesses.validators === null && p.state === "empty" && p.kept === 0 && p.qualified_at === null, brief([gone.status, p]));
+}
+{
+  // FALLBACK-COLD-START: a server with nobody to ask.
+  const m = await mainnetAgent({ up: 0, first: false }), c = m.a.canonical(); await m.watch(); const p = m.a.watch().kept_pool;
+  check("FALLBACK-COLD-START no seed and no pool: unknown, in the words used when nobody is read; the pool says empty, and no validator, catalog entry or other host is asked in its place",
+    c.status === "unknown" && c.witnesses.mode === "insufficient" && c.witnesses.validators === null && c.status_reason === "Insufficient data: fewer than 2 public nodes answered" && p.state === "empty" && p.kept === 0 && m.g.asked.every((q) => SEED_HOSTS_M.includes(q.host) || q.host === hostOf(MAINNET.listUrl)), brief([c.status_reason, p, [...new Set(m.g.asked.map((q) => q.host))]]));
+  const one = await mainnetAgent({ up: 1, first: false }); await one.watch(); await one.pub();
+  check("FALLBACK-COLD-START one seed with its own height admits nobody, whatever the gateway lists: the reading stays unknown", one.kept().length === 0 && one.a.canonical().status === "unknown" && one.a.list().active === null, brief([one.kept().length, one.a.list().reason]));
+}
+{
+  // QUALIFICATION-SAME-ROUND: who joins or renews rests on two seeds' own heights read in that round, never on an earlier observation.
+  const N = "QUALIFICATION-SAME-ROUND ", ref = (m) => m.a.canonical(), three = (c, m) => c.witnesses.public_seeds.own_height === 3 && m.time.t - Date.parse(c.observed_at) < 300 * S;
+  // Fresh for this round whatever the seeds' own heights: the list, the block two seeds return alike, and every validator's answer.
+  const rest = (r) => r.list.reported === true && r.block !== null && r.list.blockSeeds >= 2 && r.counted === true && r.reference !== null && r.outcomes.at_seed_height >= 17;
+  // What the round holds as its own evidence (seedCohort, validator-watch.mjs). Its checks stand apart from who is kept.
+  const co = (r) => r.cohort || { seeds: [] }, cohort = (r) => [co(r).heights, co(r).height, co(r).seeds.length], own = [];
+  {
+    const m = await mainnetAgent(), k0 = m.kept(), r0 = m.a.round(); m.g.height += 30; m.g.down.add(valHost(3)); await m.pub(240); await m.watch(60); const r1 = m.a.round(), k1 = m.kept(), of = (i) => k1.find((c) => c.key === m.g.key(i));
+    check(N + "a complete round admits: three own heights read in it, between its start and its list, and the eight kept carry that round's time",
+      k0.length === 8 && J(cohort(r0)) === J([3, 38034, 3]) && co(r0).from <= co(r0).to && co(r0).to === r0.listAt && co(r0).seeds.every((s) => s.error === null) && k0.every((c) => c.since === r0.roundAt && c.at === r0.roundAt), brief([r0.cohort, k0[0]]));
+    check(N + "a later complete round renews both clocks of those that answered, on its own heights", rest(r1) && J(cohort(r1)) === J([3, 38064, 3]) && of(5).at === r1.roundAt && of(5).member === r1.block.at && of(5).since === r0.roundAt && of(3).at === r0.roundAt, brief([r1.cohort, of(5), of(3)]));
+    const two = await mainnetAgent({ first: false }); two.g.noOwn.add(SEED_HOSTS_M[0]); await two.watch(); check(N + "two of three are enough, and the third is named with its reason", two.kept().length === 8 && co(two.a.round()).heights === 2 && J(co(two.a.round()).seeds.filter((s) => s.error).map((s) => s.error)) === J(["no height of its own"]), brief(co(two.a.round())));
+  }
+  // The public observation read three own heights seconds before; then the seeds stop giving them. The rest of the round is fresh.
+  for (const left of [1, 0]) {
+    const lose = (g) => SEED_HOSTS_M.slice(left).forEach((h) => g.noOwn.add(h));
+    const n = await mainnetAgent({ first: false }); lose(n.g); await n.watch(); const c = ref(n), r = n.a.round();
+    check(N + left + " own height" + (left ? "" : "s") + " in this round: three in the public observation 5 seconds before admit nobody, with a fresh block, list and answers", three(c, n) && rest(r) && n.kept().length === 0, brief([c.witnesses.public_seeds, r.cohort, n.kept().length]));
+    own.push(cohort(r)); const m = await mainnetAgent(), k0 = J(m.kept()), s0 = storedPool(m); m.g.height += 12; await m.pub(100); lose(m.g); await m.watch(200); const d = ref(m), q = m.a.round();
+    check(N + left + " own height" + (left ? "" : "s") + " in this round, the public observation 200 seconds old: the eight kept stay, in memory and in the store, and neither clock moves", three(d, m) && rest(q) && J(m.kept()) === k0 && s0 !== null && storedPool(m) === s0 && m.a.errors.length === 0, brief([q.cohort, m.kept()[0]]));
+    m.seeds(0); const o = await m.pub(); check(N + left + " own height" + (left ? "" : "s") + ": the pool that was kept still stands in afterwards", o.witnesses.mode === "validators_only" && o.witnesses.counted === 8, brief(o.witnesses));
+    m.seeds(3); m.g.noOwn.clear(); await m.pub(); await m.watch(); check(N + left + " own height" + (left ? "" : "s") + ": the next complete round renews them again", m.kept().length === 8 && m.kept().every((x) => x.at === m.a.round().roundAt), brief(co(m.a.round())));
+  }
+  // What does not count toward the two. One seed is good, one gives its blocks and no height of its own, and the third is spoiled:
+  // the block still comes from two seeds, and the public observation before the round held three heights.
+  for (const [name, spoil, why] of [
+    ["another genesis", (g, h) => { g.chain[h] = "0".repeat(64); }, "answers for another chain"],
+    ["another key", (g, h) => { g.nodes.get(h).names = "0x" + "77".repeat(32); }, "answers with another key"],
+    ["no answer", (g, h) => { g.down.add(h); }, "connection failed"],
+    ["a height that is no number", (g, h) => { g.headOf[h] = "no height"; }, "no height of its own"]
+  ]) {
+    const m = await mainnetAgent(), k0 = J(m.kept()); await m.pub(); m.g.noOwn.add(SEED_HOSTS_M[1]); spoil(m.g, SEED_HOSTS_M[2]); await m.watch(); const r = m.a.round(); own.push([co(r).heights, co(r).seeds.filter((s) => s.error === why).length]);
+    check(N + "a seed with " + name + " does not count: one usable height is left, and with a fresh block, list and answers nobody joins, renews or leaves", three(ref(m), m) && rest(r) && J(m.kept()) === k0, brief([r.cohort, m.kept()[0]]));
+  }
+  check(N + "each of those rounds holds its own evidence: how many heights were usable, no median under two, and why a seed's was not", J(own) === J([[1, null, 3], [0, null, 3], [1, 1], [1, 1], [1, 1], [1, 2]]), brief(own));
+  // One spoiled seed beside two good ones: the block and the list are the same, and the two are enough.
+  const b = await mainnetAgent({ first: false }); b.g.chain[SEED_HOSTS_M[2]] = "0".repeat(64); await b.watch(); check(N + "one seed on another genesis beside two good ones: the two are enough", co(b.a.round()).heights === 2 && b.kept().length === 8, brief(co(b.a.round())));
+  // The band is the cohort's too: the validators answer beside the earlier observation's median, and the seeds have moved on.
+  const far = await mainnetAgent({ first: false }); far.g.height += 40; for (let i = 3; i < 20; i++) far.g.headOf[valHost(i)] = 38034; await far.watch(); const fr = far.a.round();
+  check(N + "validators at the earlier observation's height, 40 blocks under what the seeds give in this round, are not admitted", rest(fr) && fr.reference.height === 38034 && far.kept().length === 0, brief([fr.reference, cohort(fr), far.kept().length]));
+  // The cohort and its reasons are for the log; no feed carries them.
+  const pub = await mainnetAgent(); check(N + "the round's evidence is in the log line and in no published object", /own heights read in this round: 3 of 3 seeds, median 38034/.test(pub.a.logs.join("\n")) && !/cohort|own heights read/.test(J([pub.a.watch(), pub.a.list(), pub.a.canonical()])), brief(pub.a.logs.slice(-2)));
+}
+{
+  // FALLBACK-THRESHOLD-PARITY: what a reading needs is what it was, on a pool qualified under the rule above.
+  const N = "FALLBACK-THRESHOLD-PARITY ", run = async (seeds, vals) => {
+    const m = await mainnetAgent({ world: { height: 42000, validators: 3 + Math.max(vals.length, 1), online: 3 + Math.max(vals.length, 1) }, t: 1798137221000 + 42000 * 10 * S }), asked = () => m.g.asked.filter((q) => /^v\d/.test(q.host)).length;
+    seeds.concat(vals).forEach((h, i) => { const host = i < 3 ? SEED_HOSTS_M[i] : valHost(i); if (h === "down") m.g.down.add(host); else m.g.headOf[host] = h; });
+    m.g.asked.length = 0; const c = await m.pub(); return [c.status, c.witnesses.mode, c.witnesses.counted, c.agreement.median_block, c.confidence, asked() > 0]; };
+  const D = "down", rows = [
+    ["three seeds: the seeds alone, their upper median, and no validator is asked", [42000, 42001, 42003], [42000, 42001], ["stable", "seeds_only", 3, 42001, "clear", false]],
+    ["two seeds: the seeds alone, the upper of the two", [42000, 42001, D], [42000, 42001], ["stable", "seeds_only", 2, 42001, "clear", false]],
+    ["one seed and one validator within the band: that seed's own height stays", [42000, D, D], [42010], ["stable", "seed_and_validators", 2, 42000, "clear", true]],
+    ["one seed, its validator 26 blocks off: no reading", [42000, D, D], [42026], ["unknown", "insufficient", 0, 42000, "uncertain", true]],
+    ["no seed and one validator: not enough", [D, D, D], [42000], ["unknown", "insufficient", 0, null, "uncertain", true]],
+    ["no seed, two that agree: their upper median", [D, D, D], [42000, 42001], ["stable", "validators_only", 2, 42001, "uncertain", true]],
+    ["no seed, two against two: no majority, no reading", [D, D, D], [42000, 42001, 42900, 42901], ["unknown", "insufficient", 0, null, "uncertain", true]],
+    ["no seed, two against one outlier: the two, never the highest height", [D, D, D], [42000, 42001, 42900], ["stable", "validators_only", 2, 42001, "uncertain", true]]
+  ];
+  for (const [name, seeds, vals, want] of rows) { const got = await run(seeds, vals); check(N + name, J(got) === J(want), brief([got, want])); }
+}
+{
+  // R8-KEPT-POOL-CLOCK, the producer: what sets observed_at, round_at and read_at, and what a round's age does to each.
+  const N = "R8-KEPT-POOL-CLOCK ", m = await mainnetAgent(), seen = () => m.a.canonical().observed_at, w = () => m.a.watch(), n0 = seen(); m.g.gateway = false;
+  await m.watch(7); const at = iso(m.time.t), a = w(); check(N + "read_at and round_at are one time, the end of the watch's round; the observation's time is another and is not moved by it", a.round_at === at && a.kept_pool.read_at === at && a.kept_pool.state === "observed" && seen() === n0 && n0 !== at, brief([a.round_at, a.kept_pool.read_at, seen()]));
+  await m.pub(30); const b = w(); check(N + "a new observation moves neither of them", seen() === iso(m.time.t) && b.round_at === at && b.kept_pool.read_at === at && b.kept_pool.answered_as_listed === 8);
+  m.time.t = Date.parse(at) + 300 * S; const c = w(); m.time.t += 1; await m.pub(0); const d = w();
+  check(N + "300 seconds after its round it still stands; a millisecond later it is stale, beside a fresh observation: no count, the same read_at", c.kept_pool.state === "observed" && d.kept_pool.state === "stale" && d.state === "stale" && d.kept_pool.answered_as_listed === null && d.kept_pool.kept === 8 && d.kept_pool.read_at === at && seen() === iso(m.time.t), brief([c.kept_pool.state, d.kept_pool]));
+  await m.watch(); const e = w(); check(N + "a new round without a list gives new answers and a new time", e.kept_pool.state === "observed" && e.kept_pool.answered_as_listed === 8 && e.kept_pool.read_at === iso(m.time.t) && e.kept_pool.read_at === e.round_at);
+  const z = await mainnetAgent({ up: 0, first: false }); await z.watch(); const z0 = z.a.watch().kept_pool; z.time.t += 301 * S; await z.pub(0); const z1 = z.a.watch().kept_pool;
+  check(N + "an empty pool is empty for as long as its round is current, and stale after that", z0.state === "empty" && z1.state === "stale" && z1.kept === 0 && z1.read_at === z0.read_at, brief([z0.state, z1.state, z1.reason]));
+}
+{
+  // R4-PERSISTED-WITNESSES: candidates kept by an earlier version, by another network or for another genesis, still inside their 24 hours.
+  const g = gatedWorld(), rows = (t, extra) => J({ agreed_at: t, candidates: [3, 4].map((i) => Object.assign({ key: g.key(i), url: "http://" + valHost(i), at: t }, extra)) }), put = (db, key, value) => { db.run("CREATE TABLE IF NOT EXISTS dno_meta (key TEXT PRIMARY KEY, value TEXT)"); db.run("INSERT OR REPLACE INTO dno_meta (key, value) VALUES (?, ?)", [key, value]); };
+  const t = M0 - H, whole = { since: t, member: t }, run = async (key, value) => { g.asked.length = 0; const m = await mainnetAgent({ g, up: 0, first: false, before: (m) => put(m.db, key, value) }), c = m.a.canonical(); return [c.status, c.witnesses.mode, g.asked.filter((q) => /^v\d/.test(q.host)).length, m.kept().length]; };
+  const never = J(["unknown", "insufficient", 0, 0]), other = await run("witness_candidates", rows(t, whole)), genesis = await run("witness_candidates:demos-mainnet:8587492:" + "0".repeat(16), rows(t, whole)), bare = await run(POOL_ROW, rows(t)), future = await run(POOL_ROW, rows(t, { since: t, member: M0 + 26 * H })), own = await run(POOL_ROW, rows(t, whole));
+  check("R4-PERSISTED-WITNESSES on mainnet a row kept under the testnet's name, by an earlier version, for another genesis, without its three times or with a time to come is never read: no reading, no call to them", [other, genesis, bare, future].every((x) => J(x) === never), brief([other, genesis, bare, future]));
+  check("R4-PERSISTED-WITNESSES the network's own row, with its three times, is read", J(own.slice(0, 2)) === J(["stable", "validators_only"]) && own[3] === 2, brief(own));
+  const tw = makeWorld(), tdb = newDb(), tt = { t: T0 }; tw.validator(0x21); tw.validator(0x22); tw.set(["down", "down", "down"]);
+  put(tdb, "witness_candidates", J({ agreed_at: T0 - H, candidates: [0x21, 0x22].map((n) => ({ key: K(n), url: "http://v" + n.toString(16) + ".test:53550", at: T0 - H })) }));
+  const b = await startAgent(tdb, tw, tt, {}); tt.t += 20 * S; const tc = await b.publicRound();
+  check("R4-PERSISTED-WITNESSES on the testnet the kept candidates still stand in, and the answer has the shape it had", tc.witnesses.mode === "validators_only" && tc.witnesses.counted === 2 && J(Object.keys(tc.witnesses.validators)) === J(["read", "own_height", "counted", "list_agreed_at"]) && !("kept_pool" in b.watch()), brief([tc.status, tc.witnesses]));
+}
+{
+  // FALLBACK-WRONG-KEY-CHAIN: what answers must be the listed key on the pinned chain, at admission and at every read.
+  const g = gatedWorld({ validators: 7, online: 7 }); g.nodes.get(valHost(3)).names = "0x" + "77".repeat(32); g.chain[valHost(4)] = "0".repeat(64);
+  const m = await mainnetAgent({ g }); const keys = m.kept().map((c) => c.key);
+  check("FALLBACK-WRONG-KEY-CHAIN one that answers with another key, or for another genesis, is not kept", keys.length === 2 && keys.includes(g.key(5)) && keys.includes(g.key(6)), brief(keys));
+  m.seeds(0); g.nodes.get(valHost(5)).names = "0x" + "77".repeat(32); const k = await m.pub(); delete g.nodes.get(valHost(5)).names; g.chain[valHost(5)] = "0".repeat(64); const c = await m.pub(); g.chain = {}; const back = await m.pub();
+  check("FALLBACK-WRONG-KEY-CHAIN a kept one that now answers with another key, or for another genesis, gives no height: the other alone is no reading, and both together are one again",
+    [k, c].every((x) => x.status === "unknown" && x.witnesses.validators.read === 2 && x.witnesses.validators.own_height === 1) && back.witnesses.mode === "validators_only" && back.witnesses.counted === 2, brief([k.witnesses, c.witnesses, back.witnesses], 700));
+  const moved = await mainnetAgent(), was = moved.kept().length, list = moved.g.list(); moved.g.rows = list.map((r) => r.address === "0x" + moved.g.key(3) ? { ...r, connectionUrl: "http://elsewhere.test:54550" } : r.address === "0x" + moved.g.key(4) ? { ...r, connectionUrl: "" } : r); await moved.pub(); await moved.watch();
+  check("FALLBACK-WRONG-KEY-CHAIN one whose published address changes, or goes, leaves and is not read at the old one", was === 8 && !moved.kept().some((c) => [moved.g.key(3), moved.g.key(4)].includes(c.key)));
+}
+{
+  // FALLBACK-REPLAY: old or conflicting evidence admits nobody and renews nobody.
+  const conflict = await mainnetAgent({ before: (m) => { SEED_HOSTS_M.forEach((h, i) => { m.g.hash[h] = String(i + 1).repeat(64); }); } });
+  check("FALLBACK-REPLAY three seeds that return three different blocks at one height: the list is not used and nobody is kept", conflict.kept().length === 0 && conflict.a.list().active === null && conflict.a.list().latest_block === null, brief(conflict.a.list().reason));
+  const m = await mainnetAgent(), k0 = J(m.kept()); m.g.hash[SEED_HOSTS_M[0]] = "1".repeat(64); m.g.hash[SEED_HOSTS_M[1]] = "2".repeat(64); await m.pub(); await m.watch(60);
+  check("FALLBACK-REPLAY blocks that conflict later renew nobody and remove nobody: the pool keeps its ages", J(m.kept()) === k0 && m.a.watch().kept_pool.kept === 8);
+  const old = await mainnetAgent({ t: 1798137221000 + 38034 * 10 * S + 25 * H });
+  check("FALLBACK-REPLAY a block made more than 24 hours before the read names nobody for the pool", old.a.list().state === "gateway_reported" && old.a.round().counted && old.kept().length === 0, brief(old.kept().slice(0, 1)));
+  const s = await mainnetAgent({ world: { validators: 6, online: 6 } }); s.g.height += 100; [3, 4, 5].forEach((i) => { s.g.headOf[valHost(i)] = 38034; }); s.seeds(1); const c = await s.pub();
+  check("FALLBACK-REPLAY three validators that still give an old height do not outvote one seed 100 blocks on: no reading, and the reason says so", c.status === "unknown" && c.witnesses.mode === "insufficient" && c.witnesses.validators.own_height === 3 && c.witnesses.validators.counted === 0 && c.status_reason.length > 40, brief([c.status_reason, c.witnesses]));
+}
+{
+  // FALLBACK-CATCH-UP: a node that is still catching up is not kept, and joins when it is there.
+  const g = gatedWorld({ validators: 5, online: 5 }); g.headOf[valHost(3)] = 38034 - 26; const m = await mainnetAgent({ g }), first = m.kept().map((c) => c.key); g.headOf[valHost(3)] = 38034 - 25; await m.pub(); await m.watch(60);
+  const now = m.kept(), late = now.find((c) => c.key === g.key(3));
+  check("FALLBACK-CATCH-UP 26 blocks behind the seeds: listed, named, answering, and not kept; at 25 it joins, after the one that was there first", J(first) === J([g.key(4)]) && now.length === 2 && now[0].key === g.key(4) && late.since === m.a.round().roundAt, brief(now));
+  m.seeds(0); g.headOf[valHost(3)] = 38034 + 5000; const c = await m.pub();
+  check("FALLBACK-CATCH-UP the highest height is never picked: with no seed, two that differ by 5000 blocks are no reading", c.status === "unknown" && c.witnesses.validators.own_height === 2 && c.witnesses.validators.counted === 0 && c.agreement.median_block === null, brief([c.status_reason, c.agreement]));
+}
+{
+  // FALLBACK-HEIGHT-HASH: the blocks behind equal heights are compared and said, and the reading does not change.
+  const run = async (hashes, up, same) => { const m = await mainnetAgent({ world: { validators: 6, online: 6 } }); m.seeds(up); Object.assign(m.g.headHash, hashes); if (!same) m.g.headOf[valHost(3)] = 38030; const c = await m.pub(); return [m.a.fallbackIdentity(), c]; };
+  const [same, c0] = await run({}, 0, true), [mixed, c1] = await run({ [valHost(3)]: "b".repeat(64) }, 0, true), [near, c2] = await run({}, 1, false), up = await mainnetAgent(); await up.pub();
+  check("FALLBACK-HEIGHT-HASH three validators at one height with one block, then one of them with another: said as same_block and mixed, with counts, no key and no hash",
+    same.state === "same_block" && same.sources_compared === 3 && same.distinct_hashes === 1 && mixed.state === "mixed" && mixed.distinct_hashes === 2 && same.enters_status === false && noNames([same, mixed]), brief([same, mixed], 700));
+  check("FALLBACK-HEIGHT-HASH it enters nothing: the same heights give the same reading with either result", J([c0.status, c0.confidence, c0.risk, c0.agreement, c0.witnesses.counted]) === J([c1.status, c1.confidence, c1.risk, c1.agreement, c1.witnesses.counted]) && c1.confidence === "uncertain");
+  check("FALLBACK-HEIGHT-HASH a seed and the validators at its height are compared, one at another height is counted apart, and without a stand-in there is no such comparison", near.state === "same_block" && near.sources_compared === 3 && near.sources_other_height === 1 && c2.witnesses.mode === "seed_and_validators" && up.a.fallbackIdentity() === null, brief([near]));
+}
+{
+  // FALLBACK-OPERATOR-CORRELATION: nobody's validators have a place of their own, and the code has no input that could give them one.
+  const code = ["witnesses.mjs", "validator-watch.mjs", "open-reads.mjs", "status-rule.mjs"].map((f) => readFileSync(join(__dir, f), "utf8").replace(/\/\/[^\n]*/g, "")).join("\n") + ["async function readRoundWitnesses(", "async function validatorWatchRound() {"].map(fn).join("").replace(/\/\/[^\n]*/g, "");
+  check("FALLBACK-OPERATOR-CORRELATION the rule reads no operator name, fleet name or list of its own validators", !/xm33|fleet|operator/i.test(code), (code.match(/.{40}(xm33|fleet|operator).{20}/i) || [""])[0]);
+  const plain = await mainnetAgent(), swapped = await mainnetAgent({ before: (m) => { const ids = [...m.g.nodes.values()].slice(3).map((n) => n.id).reverse(); [...m.g.nodes.values()].slice(3).forEach((n, i) => { n.id = ids[i]; }); } });
+  const shape = async (m) => { m.seeds(0); const c = await m.pub(); return J([m.kept().map((c) => c.key), c.witnesses.counted, c.status]); };
+  check("FALLBACK-OPERATOR-CORRELATION the same keys at each other's addresses give the same eight in the same order: longest in the pool, then rounds, then key", await shape(plain) === await shape(swapped));
+}
+
 console.log("\n[" + TAG + "] one round in each mode: what is read, what is published, what is stored");
 // Seven listed validators, and seed-c's own key listed too. Only 21 and 22 can stand in for a seed.
 function fullWorld() {
@@ -237,6 +479,11 @@ function fullWorld() {
   check("V2 they are written to the store with the time the list was read (the round ended later), and the first-agreed record holds the listed keys on the database",
     stored.agreed_at === r1.listAt && kept1.agreedAt === r1.listAt && r1.roundAt > r1.listAt && stored.candidates.length === 2 && db.query("SELECT COUNT(*) c FROM validator_first_agreed").get().c === 8, brief([stored, r1.listAt]));
   check("V2b the validator loop arms its next round a minute after this one began, less the time the round took", r1.roundAt - r1.listAt === 15 && a.timers.watch.ms === 60000 - 15, J([r1.roundAt - r1.listAt, a.timers.watch.ms]));
+  {
+    const s = createPublicSeries(db, "demos-testnet", time.t).read("24h", time.t, { intervalMs: 20000, seedNames: SEED_NAMES, heightsSince: a.ownSince() });
+    const p = s.validators.points.at(-1), b = s.reading.buckets.at(-1);
+    check("V2c the public record holds this round's agreed ACTIVE count and what answered as listed, beside the reading's own rounds and height, and no key", p.active === r1.counts.active && p.active > 0 && Number.isInteger(p.answered_as_listed) && b.rounds >= 1 && b.height === 1001 && s.reading.seeds.length === 3 && !/0x|[0-9a-f]{40}/.test(J(s)), brief([p, b]));
+  }
   check("V3 the round's log line is the watch's own, and nothing was written to the error log", a.logs.includes("  " + roundLogLine(r1)) && a.errors.length === 0, J(a.errors));
 
   // One seed with its own height; one down; one that answers without its own entry (its first peer's height is not its own).

@@ -28,7 +28,7 @@ console.log("\n[" + TAG + "] one file for both services");
   const kid = Bun.spawnSync([process.execPath, "-e", 'const m = await import(' + JSON.stringify(join(__dir, "sentinel-state.mjs")) + '); console.log(m.sentinelStatePath("logs"));'], { cwd: tmpdir() });
   check("T4 a service started from another folder names the same file", kid.stdout.toString().trim() === sentinelStatePath("logs"), kid.stdout.toString().trim() + " " + kid.stderr.toString().slice(0, 200));
   check("T5 the sentinel writes it there, with its own LOG_DIR", SENTINEL.includes("const DEDUP_FILE = sentinelStatePath(process.env.LOG_DIR);") && SENTINEL.includes('import { sentinelStatePath } from "./sentinel-state.mjs";'));
-  check("T6 the agent's /sentinel route reads it there, with its LOG_DIR", AGENT.includes("var dedup = JSON.parse(readFileSync(sentinelStatePath(LOG_DIR), \"utf8\"));") && AGENT.includes('var LOG_DIR = process.env.LOG_DIR || "logs";'));
+  check("T6 the agent's /sentinel route reads it there, with its LOG_DIR", AGENT.includes("var dedup = JSON.parse(readFileSync(sentinelStatePath(LOG_ROOT), \"utf8\"));") && AGENT.includes('var LOG_ROOT = process.env.LOG_DIR || "logs";'));
   check("T7 neither names a file in /tmp any more", !/["'`]\/tmp\//.test(code(SENTINEL)) && !/["'`]\/tmp\/sentinel/.test(code(AGENT)));
   check("T8 a write that fails is logged, not swallowed", /catch\(e\) \{ if \(!saveFailed\) log\("state file not written \(/.test(SENTINEL));
 }
@@ -37,7 +37,7 @@ console.log("\n[" + TAG + "] what /sentinel answers from the file the sentinel w
 {
   // The route's own lines, run against a file written the way the sentinel writes it.
   const a = AGENT.indexOf("      var sentinelData = { status: \"unknown\", last_check: null };"), b = AGENT.indexOf("      res.writeHead(200", a);
-  const route = new Function("readFileSync", "sentinelStatePath", "LOG_DIR", "internal", "Date", AGENT.slice(a, b) + "\nreturn sentinelData;");
+  const route = new Function("readFileSync", "sentinelStatePath", "LOG_ROOT", "internal", "Date", AGENT.slice(a, b) + "\nreturn sentinelData;");
   const dir = mkdtempSync(join(tmpdir(), "dno-sentinel-")), NOW = 1_790_000_000_000;
   class At extends Date { static now() { return NOW; } }
   const answer = (internal) => route(readFileSync, sentinelStatePath, dir, internal, At);
